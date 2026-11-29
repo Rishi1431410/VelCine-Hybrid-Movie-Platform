@@ -1,0 +1,106 @@
+name: Build VelCine Universal Android APK (Phone + Tablet + TV)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-android:
+    name: Assemble Universal Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Android Launcher Icons & TV Banner
+        run: node scripts/generate-brand-assets.mjs
+
+      - name: Verify Universal Phone + Tablet + TV AndroidManifest.xml
+        run: |
+          node -e '
+            const fs = require("fs");
+            const xml = fs.readFileSync("apps/web/android/app/src/main/AndroidManifest.xml", "utf8");
+            const required = [
+              "android.intent.category.LAUNCHER",
+              "android.intent.category.LEANBACK_LAUNCHER",
+              "android.software.leanback",
+              "android.hardware.touchscreen",
+              "@drawable/tv_banner"
+            ];
+            for (const item of required) {
+              if (!xml.includes(item)) throw new Error("Missing manifest entry: " + item);
+            }
+            if (!/leanback[^>]*required="false"/.test(xml)) throw new Error("leanback feature must be required=false");
+            if (!/touchscreen[^>]*required="false"/.test(xml)) throw new Error("touchscreen feature must be required=false");
+            if (xml.includes("screenOrientation=\"portrait\"")) throw new Error("Portrait orientation lock is forbidden");
+            if (!fs.existsSync("apps/web/android/app/src/main/res/drawable-xhdpi/tv_banner.png")) {
+              throw new Error("Missing tv_banner.png");
+            }
+            console.log("AndroidManifest.xml universal Phone+Tablet+TV check PASSED");
+          '
+
+      - name: Build Standalone Web Application
+        env:
+          VITE_STANDALONE_DEFAULT: 'true'
+          VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          VITE_CLOUD_DISCOVERY_URL: ${{ secrets.VITE_CLOUD_DISCOVERY_URL }}
+          VITE_DEFAULT_BRIDGE_URL: ${{ secrets.VITE_DEFAULT_BRIDGE_URL }}
+        run: pnpm --filter @velcine/web build
+
+      - name: Sync Capacitor Android Assets & Plugins
+        working-directory: apps/web
+        run: npx cap sync android
+
+      - name: Assemble Universal Android APK
+        working-directory: apps/web/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/velcine-universal-phone-tablet-tv.apk
+
+      - name: Optional Signed Release APK (when keystore secret configured)
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        working-directory: apps/web/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD" \
+            --stacktrace || true
+          rm -f app/release.keystore
+
+      - name: Upload Universal APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: velcine-universal-phone-tablet-tv.apk
+          path: apps/web/android/app/build/outputs/apk/debug/velcine-universal-phone-tablet-tv.apk
+          if-no-files-found: error
+          retention-days: 14

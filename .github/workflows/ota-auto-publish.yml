@@ -1,0 +1,77 @@
+name: Automatic Web-to-Android Live OTA Pipeline
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps/web/**'
+      - 'packages/**'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'OTA Release Channel'
+        required: true
+        default: 'stable'
+        type: choice
+        options:
+          - stable
+          - beta
+      notes:
+        description: 'Release Notes'
+        required: false
+        default: 'Automated CI/CD Web-to-Android live OTA bundle'
+
+jobs:
+  build-and-package-ota:
+    name: Build & Package Live OTA Bundle
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Determine Version & Channel
+        id: meta
+        run: |
+          CHANNEL="${{ github.event.inputs.channel || 'stable' }}"
+          BASE_VERSION=$(node -p "require('./apps/web/package.json').version || '0.1.0'")
+          VERSION="${BASE_VERSION}.${{ github.run_number }}"
+          echo "channel=${CHANNEL}" >> $GITHUB_OUTPUT
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "Packaging OTA version ${VERSION} on channel ${CHANNEL}"
+
+      - name: Build Web Application
+        run: pnpm --filter @velcine/web build
+
+      - name: Package OTA Bundle & Compute SHA-256
+        id: package
+        run: |
+          mkdir -p dist-ota .cache
+          VERSION="${{ steps.meta.outputs.version }}"
+          CHANNEL="${{ steps.meta.outputs.channel }}"
+          NOTES="${{ github.event.inputs.notes || 'Automated CI/CD OTA release' }}"
+          
+          node scripts/publish-ota.mjs --version "$VERSION" --channel "$CHANNEL" --notes "$NOTES" --skip-build
+
+      - name: Upload Packaged OTA Bundles Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: velcine-ota-bundles
+          path: |
+            dist-ota/*.zip
+            .cache/ota-releases.json
+          if-no-files-found: error
+          retention-days: 30

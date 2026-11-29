@@ -1,0 +1,22 @@
+[project]
+name = "velcine-ml-api"
+version = "0.1.0"
+description = "VelCine 3-Stage Hybrid ML Recommendation Engine & Group Consensus Microservice"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.34.0",
+    "pydantic>=2.10.0",
+    "numpy>=2.0.0",
+    "pytest>=8.3.0",
+    "httpx>=0.28.0"
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

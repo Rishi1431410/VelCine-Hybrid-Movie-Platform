@@ -1,0 +1,70 @@
+# Dependencies & Package Managers
+node_modules/
+.pnpm-store/
+*.tsbuildinfo
+
+# Environment & Secret Credentials (NEVER commit real keys, admin logins, or keystores)
+.env
+.env.local
+.env.*.local
+*.keystore
+*.jks
+apps/web/android/app/release.keystore
+google-services.json
+
+# Build Outputs & OTA Artifacts
+dist/
+dist-ota/
+apps/web/dist/
+services/*/dist/
+packages/*/dist/
+coverage/
+*.apk
+*.aab
+
+# Runtime Caches, Local DB Snapshots & Seeded Credential Stores
+.cache/
+services/moviebox-bridge/.cache/
+*.db
+*.sqlite
+*.sqlite3
+velcine-platform-store.json
+ota-releases.json
+supabase/.temp/
+
+# Playwright, Test Artifacts & Logs
+playwright-report/
+test-results/
+apps/web/playwright-report/
+apps/web/test-results/
+*.log
+
+# Android Gradle & Native Build Cache
+apps/web/android/.gradle/
+apps/web/android/build/
+apps/web/android/app/build/
+apps/web/android/local.properties
+apps/web/android/.cxx/
+apps/web/android/captures/
+apps/web/android/app/src/main/assets/public/
+apps/web/android/app/src/main/assets/capacitor.config.json
+apps/web/android/app/src/main/assets/capacitor.plugins.json
+
+# Rust Build Artifacts
+target/
+services/media-engine/target/
+vendor/moviebox-tui/target/
+
+# Python Virtual Environments & Caches
+.venv/
+services/ml-api/.venv/
+.pytest_cache/
+__pycache__/
+*.pyc
+
+# OS Junk & Local Scratch / Reference Archives
+.DS_Store
+Thumbs.db
+rivo.st/
+easyappicon-icons-*.zip
+Gemini_Generated_Image*.jpeg

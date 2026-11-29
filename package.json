@@ -1,0 +1,31 @@
+{
+  "name": "velcine-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev:all": "node scripts/dev-all.mjs",
+    "admin:seed": "npx tsx services/moviebox-bridge/src/scripts/admin-seed.ts",
+    "ota:publish": "node scripts/publish-ota.mjs",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "test:preflight": "node scripts/check-connections.mjs",
+    "test:static": "pnpm -r typecheck && node scripts/scan-fake-ui.mjs && node scripts/scan-secrets.mjs",
+    "test:unit": "vitest run --coverage",
+    "test:api": "pnpm --filter @velcine/moviebox-bridge test",
+    "test:e2e:all": "pnpm --filter @velcine/web exec playwright test e2e/complete-site-crawl.spec.ts e2e/zero-tolerance-audit.spec.ts e2e/full-audit.spec.ts --reporter=list",
+    "test:a11y": "pnpm --filter @velcine/web exec playwright test e2e/a11y-audit.spec.ts --reporter=list",
+    "test:perf": "node scripts/run-perf-load.mjs",
+    "test:release-gate": "node scripts/run-release-gate.mjs",
+    "test:hunter": "node scripts/scan-fake-ui.mjs && pnpm --filter @velcine/web exec playwright test e2e/zero-tolerance-audit.spec.ts --reporter=list",
+    "test:qa:visual": "pnpm --filter @velcine/web test:qa:visual",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "echo 'Linting...'"
+  },
+  "devDependencies": {
+    "autocannon": "^9.0.0",
+    "knip": "^6.48.0",
+    "lighthouse": "^13.6.0",
+    "typescript": "^5.8.2",
+    "ws": "^8.23.0"
+  }
+}

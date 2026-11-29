@@ -1,0 +1,12 @@
+packages:
+  - 'packages/*'
+  - 'apps/*'
+  - 'services/*'
+
+allowBuilds:
+  esbuild: true
+
+minimumReleaseAgeExclude:
+  - '@capacitor/android@8.6.3'
+  - '@capacitor/core@8.6.3'
+  - '@capacitor/cli@8.6.3'

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="continue_watching"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_library"
+        android:shortcutLongLabel="@string/shortcut_continue_watching">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="velcine://library" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="live_tv"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_live"
+        android:shortcutLongLabel="@string/shortcut_live_tv">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="velcine://live" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="sync_ai"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_sync"
+        android:shortcutLongLabel="@string/shortcut_sync_ai">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="velcine://sync" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_search"
+        android:shortcutLongLabel="@string/shortcut_search_all">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="velcine://search" />
+    </shortcut>
+</shortcuts>
