@@ -123,5 +123,8 @@ velcine/
 │   └── MOVIEBOX_TUI_FORENSICS.md # Deep technical teardown and comparative ecosystem study
 ├── memory/                    # Persistent Agent State & Lessons
 ├── .github/workflows/         # build-android-apk.yml (universal APK artifact) & ota-auto-publish.yml
+├── .env.example               # Placeholder-only environment template (real .env is gitignored)
+├── .gitignore                 # Strict secret, cache, build, Android keystore/gradle & scratch exclusions
+├── README.md                  # Portfolio-grade VelCine architecture, standalone APK CI & QA docs
 └── .agents/                   # Agent rules & workflows
 ```

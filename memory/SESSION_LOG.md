@@ -522,3 +522,14 @@
   - `npx cap sync android`: **PASS** (`15` Capacitor plugins synced in `1.204s`; local bench has no `ANDROID_HOME` Android SDK so `.apk` Gradle compilation runs in GitHub Actions)
   - `pnpm test:hunter`: **PASS** (`8/8` tests in `3.6m`)
   - `npx playwright test e2e/mobile-tablet-audit.spec.ts e2e/tv-and-splash.spec.ts --workers=1 --reporter=list`: **PASS** (`7/7` tests in `4.3m`)
+
+
+## 2026-11-29T10:08:30Z — Production README.md, Secret-Safe .gitignore/.env.example Audit & GitHub Push
+- **Files Created & Touched:**
+  - `.gitignore` & `.env.example`: Expanded exclusions for `.env*`, `.cache/`, `services/moviebox-bridge/.cache/`, `dist/`, `dist-ota/`, `playwright-report/`, `test-results/`, `*.log`, Android `.gradle`/`build`/`local.properties`/`*.keystore`/`*.jks`, Rust `target/`, Python `.venv/`/caches, `rivo.st/`, and local zips; added placeholder entries in `.env.example` for `BANGUMI_ACCESS_TOKEN`, `GEMINI_API_KEY`, `VITE_TMDB_API_KEY`, `VITE_DEFAULT_BRIDGE_URL`, `VITE_CLOUD_DISCOVERY_URL`, and `VITE_STANDALONE_DEFAULT`.
+  - `README.md`: Created root documentation covering multi-source catalog discovery, Live TV + TVMaze EPG, Movie Map / Blend Them / Compare / Taste Profile / Sync AI, Watch Parties, 5 themes (`VelCine Velvet`, `Rivo Editorial Noir`, `Cyber Grid Neon`, `Forest & Amber Lounge`, `Horizon Daylight`), OTT Admin Console, Universal Android Phone/Tablet/TV + Standalone mode, architecture tree, local setup, GitHub Actions APK instructions (`velcine-universal-phone-tablet-tv.apk`), and QA test gates.
+  - `.github/workflows/build-android-apk.yml`: Verified YAML syntax and pipeline steps (`workflow_dispatch`, `TMDB_API_KEY`, `generate-brand-assets.mjs`, `AndroidManifest.xml`/`tv_banner.png` assertions, standalone build, `cap sync android`, APK upload).
+- **GitHub Repository & Verification Results:**
+  - `pnpm test:static`: **PASS** (`0` TS errors across all 4 packages, `scan-fake-ui.mjs` PASS, `scan-secrets.mjs` PASS)
+  - Pre-Commit Index Scan: **PASS** (`556` tracked files verified cleanly; `0` `.env`, secrets, `node_modules`, `.cache`, `velcine-platform-store.json`, `target/`, or Playwright outputs committed)
+  - Git Push: **PASS** (`origin` -> `https://github.com/Rishi1431410/VelCine-Hybrid-Movie-Platform.git`, `main` rebased onto initial commit `bcf1cda` preserving `README.md`, pushed release commit `ead4aefe0f6d0b6ee30a233c8604fe9b589531ac`)
