@@ -15,6 +15,7 @@ google-services.json
 # Build Outputs & OTA Artifacts
 dist/
 dist-ota/
+dist-apk/
 apps/web/dist/
 services/*/dist/
 packages/*/dist/
