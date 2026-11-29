@@ -1,10 +1,14 @@
-name: Build VelCine Universal Android APK (Phone + Tablet + TV)
+name: Build VelCine Android APK
 
 on:
   workflow_dispatch:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - main
+    paths:
+      - 'apps/web/**'
+      - 'packages/**'
+      - '.github/workflows/build-android-apk.yml'
 
 jobs:
   build-android:
@@ -17,6 +21,8 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
+        with:
+          version: 12
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -33,10 +39,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Generate Android Launcher Icons & TV Banner
-        run: node scripts/generate-brand-assets.mjs
+      - name: Generate Android Launcher Icons and TV Banner
+        run: |
+          if [ -f scripts/generate-brand-assets.mjs ]; then
+            node scripts/generate-brand-assets.mjs
+          fi
 
-      - name: Verify Universal Phone + Tablet + TV AndroidManifest.xml
+      - name: Verify Universal Phone, Tablet, and TV AndroidManifest
         run: |
           node -e '
             const fs = require("fs");
@@ -68,7 +77,7 @@ jobs:
           VITE_DEFAULT_BRIDGE_URL: ${{ secrets.VITE_DEFAULT_BRIDGE_URL }}
         run: pnpm --filter @velcine/web build
 
-      - name: Sync Capacitor Android Assets & Plugins
+      - name: Sync Capacitor Android Assets and Plugins
         working-directory: apps/web
         run: npx cap sync android
 
@@ -79,8 +88,7 @@ jobs:
           ./gradlew assembleDebug --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/velcine-universal-phone-tablet-tv.apk
 
-      - name: Optional Signed Release APK (when keystore secret configured)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      - name: Optional Signed Release APK
         working-directory: apps/web/android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -88,14 +96,18 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
-          ./gradlew assembleRelease \
-            -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
-            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
-            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD" \
-            --stacktrace || true
-          rm -f app/release.keystore
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD" \
+              --stacktrace || true
+            rm -f app/release.keystore
+          else
+            echo "Skipping signed release APK (ANDROID_KEYSTORE_BASE64 not configured)."
+          fi
 
       - name: Upload Universal APK Artifact
         uses: actions/upload-artifact@v4
