@@ -59,7 +59,7 @@ export class CinemaEmbedAdapter implements IPlaybackProvider {
         supportsThemeColor: true,
       },
       config: {
-        originUrl: 'https://embed.cinelite.xyz',
+        originUrl: 'https://embed.cinelite.st',
         movieTemplate: '/movie/{tmdbId}',
         tvTemplate: '/tv/{tmdbId}/{season}/{episode}',
         animeTemplate: '/anime/{anilistId}/{episode}',
@@ -70,7 +70,7 @@ export class CinemaEmbedAdapter implements IPlaybackProvider {
 
   buildUrl(request: PlaybackRequest): string | null {
     const { canonicalItem, season = 1, episode = 1, startSec, quality, colorHex, suggestionUi, reset } = request;
-    const origin = (this.metadata.config.originUrl || 'https://embed.cinelite.xyz').replace(/\/+$/, '');
+    const origin = (this.metadata.config.originUrl || 'https://embed.cinelite.st').replace(/\/+$/, '');
     const ext = canonicalItem.externalIds;
 
     let path = '';
@@ -105,6 +105,9 @@ export class CinemaEmbedAdapter implements IPlaybackProvider {
         .replace('{imdbId}', encodeURIComponent(ext.imdb || ''));
     }
 
+    const embedUrl = origin + (path.startsWith('/') ? path : '/' + path);
+    if (this.metadata.id !== 'cinema-embed') return embedUrl;
+
     const params = new URLSearchParams();
     const resolvedColor = colorHex
       ? CINELITE_COLOR_PRESETS[colorHex.toLowerCase()] || colorHex.replace(/^#/, '')
@@ -124,7 +127,7 @@ export class CinemaEmbedAdapter implements IPlaybackProvider {
       params.set('quality', quality);
     }
 
-    return `${origin}${path.startsWith('/') ? path : `/${path}`}?${params.toString()}`;
+    return embedUrl + (embedUrl.includes('?') ? '&' : '?') + params.toString();
   }
 
   async resolvePlayback(request: PlaybackRequest): Promise<PlaybackResponse | null> {
@@ -143,7 +146,7 @@ export class CinemaEmbedAdapter implements IPlaybackProvider {
       headersProxied: false,
       audioTracks: [],
       subtitles: [],
-      qualities: [
+      qualities: this.metadata.id !== 'cinema-embed' ? [] : [
         {
           quality: request.canonicalItem.maxQuality || '4K UHD',
           resolution: '2160p',
@@ -158,14 +161,14 @@ export class CinemaEmbedAdapter implements IPlaybackProvider {
   async healthCheck(): Promise<{ status: AvailabilityStatus; latencyMs: number; error?: string }> {
     const start = Date.now();
     try {
-      const origin = this.metadata.config.originUrl || 'https://embed.cinelite.xyz';
+      const origin = this.metadata.config.originUrl || 'https://embed.cinelite.st';
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 3500);
       const resp = await fetch(origin, { method: 'HEAD', signal: controller.signal });
       clearTimeout(timeout);
       const latencyMs = Date.now() - start;
       return {
-        status: resp.status < 500 ? 'online' : 'degraded',
+        status: resp.ok ? 'online' : 'degraded',
         latencyMs,
       };
     } catch (err: unknown) {

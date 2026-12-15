@@ -1,13 +1,15 @@
 # VelCine State Snapshot (< 3 KB)
-**Active Part:** GITHUB PUSH + PRODUCTION README.md + SECRET-SAFE AUDIT — 100% COMPLETE
-**Next Part:** Trigger GitHub Actions CI (`build-android-apk.yml`) -> Download `velcine-universal-phone-tablet-tv.apk`
-**Last Updated:** 2026-11-29T10:08:30Z
-**GitHub Repo:** `https://github.com/Rishi1431410/VelCine-Hybrid-Movie-Platform.git` (`main` @ `ead4aefe0f6d0b6ee30a233c8604fe9b589531ac`)
-**Dev Servers:**
-- Web: `http://localhost:5173/` | Engine: `http://127.0.0.1:8787/` | Bridge/WS: `http://127.0.0.1:8080/` | ML API: `http://127.0.0.1:8000/`
+**Active Part:** STANDALONE ANDROID APK ENGINE UPGRADE & CAPACITOR SYNC — 100% GREEN
+**Next Part:** Assemble `.apk` via GitHub Actions (`build-android-apk.yml`) or Android Studio (`apps/web/android`)
+**Last Updated:** 2026-12-15T06:48:30Z
+**GitHub Repo:** `https://github.com/Rishi1431410/VelCine-Hybrid-Movie-Platform.git`
+**Dev Servers (Live & Verified):**
+- Web: `http://localhost:5173/` | Bridge/WS: `http://127.0.0.1:8081/` | Engine: `http://127.0.0.1:8787/` | ML API: `http://127.0.0.1:8000/`
 
 ## Verified Completion
-- **Secret-Safe Pre-Flight & `.gitignore` + `.env.example`:** Excluded `.env`, `.env.local`, `.env.*.local`, `node_modules/`, `.cache/`, `services/moviebox-bridge/.cache/`, `dist/`, `dist-ota/`, `playwright-report/`, `test-results/`, `*.log`, Android Gradle/build/keystore artifacts, Rust `target/`, Python `.venv/`, `rivo.st/`, and local scratch zips. Aligned `.env.example` with safe placeholders across all server & Vite discovery keys.
-- **Production `README.md`:** Documented live codebase features (Movies/TV/Anime/Donghua, 8,000+ Live TV + TVMaze EPG, Movie Map, Blend Them, Compare, Taste Profile, Sync AI, Watch Parties, 5 Design-Token Themes, Mobile OTT Admin, Universal Phone/Tablet/TV APK + Standalone Engine), monorepo layout, local quick start, GitHub Actions APK instructions, and QA gates.
-- **GitHub Push & Workflow Verification:** Validated `.github/workflows/build-android-apk.yml` YAML & steps (`workflow_dispatch`, `TMDB_API_KEY`, `generate-brand-assets.mjs`, `AndroidManifest.xml`/`tv_banner.png` check, standalone build, `cap sync android`, `velcine-universal-phone-tablet-tv.apk`), scanned 556 staged files (`0` leaked secrets), committed `ead4aef`, rebased onto `origin/main` keeping `README.md`, and pushed `main` -> `origin/main`.
-- **Gates:** `pnpm test:static` PASS (`0` TS errors, `scan-fake-ui` PASS, `scan-secrets` PASS).
+- **Standalone Android Mode Fixes (`standaloneNativeEngine.ts`, `catalogClient.ts`, `VelCinePlayer.tsx`, `vite.config.ts`):**
+  - Added `envDir: path.resolve(__dirname, '../..')` in `apps/web/vite.config.ts` and synced `VITE_TMDB_API_KEY` into gitignored `.env` so standalone Capacitor builds bundle TMDB v3 access cleanly.
+  - Upgraded `StandaloneNativeEngine` with TMDB genre mapping, Pan-India/Bollywood/South Indian/K-Drama/TV discovery rails, and `resolveStandaloneTmdbId(title, mediaType, imdbId)` (`/find/{imdbId}` + `/search/{mediaType}` fallback).
+  - Updated `CatalogClient` (`searchAllTabs`, `fetchTrendingPage`) with `isStandaloneMode()` / `StandaloneNativeEngine` fallback.
+  - Updated `VelCinePlayer.tsx` so in Standalone Mode it skips bridge-only `moviebox-rust` and unconfigured `direct-hls-dash`/`jellyfin-server`/metadata-only `stremio-addon`, resolves missing TMDB IDs via `resolveStandaloneTmdbId`, and plays directly via `cinema-embed` (`Server 1`), `nxsha`, and `tgvid`.
+- **Verification:** `pnpm test:static` PASS; `pnpm -r test` **272/272 PASS**; `VITE_STANDALONE_DEFAULT=true pnpm --filter @velcine/web build` PASS (`2782` modules, `14.92s`); `npx cap sync android` PASS.

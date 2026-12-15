@@ -533,3 +533,126 @@
   - `pnpm test:static`: **PASS** (`0` TS errors across all 4 packages, `scan-fake-ui.mjs` PASS, `scan-secrets.mjs` PASS)
   - Pre-Commit Index Scan: **PASS** (`556` tracked files verified cleanly; `0` `.env`, secrets, `node_modules`, `.cache`, `velcine-platform-store.json`, `target/`, or Playwright outputs committed)
   - Git Push: **PASS** (`origin` -> `https://github.com/Rishi1431410/VelCine-Hybrid-Movie-Platform.git`, `main` rebased onto initial commit `bcf1cda` preserving `README.md`, pushed release commit `ead4aefe0f6d0b6ee30a233c8604fe9b589531ac`)
+
+
+## 2026-12-02T14:08:00Z — Sync AI Mood/Sentiment, Context-Aware Recommendations & Live Server Failover
+- **Files Created & Touched:**
+  - `apps/web/src/utils/syncMoodEngine.ts` & `apps/web/src/components/sync/SyncChatDrawer.tsx`: Implemented `detectMoodAndSentiment()` & `rankCatalogForSyncAI()`, Detected Mood Pill (`sync-mood-pill`), 6 Quick Mood Chips (`Need a Laugh`, `Mind-Bending`, `Adrenaline Rush`, `Cozy / Comfort`, `Dark & Gritty`, `Epic Anime / Donghua`), Taste Profile excluded-genre & watch-history filtering, `"Why this fits you"` rationales, Watch Now / Blend / Compare / Watchlist / Party / Map It buttons, and zero-key fallback.
+  - `apps/web/src/utils/recommendationEngine.ts`, `apps/web/src/components/player/VelCinePlayer.tsx`, `apps/web/src/components/details/MediaDetailPage.tsx`, `apps/web/src/pages/BlendPage.tsx`, `apps/web/src/pages/ComparePage.tsx`, & `apps/web/src/App.tsx`: Added Player `"Up Next & Similar Titles"` drawer + end-of-playback overlay, Taste-weighted `"More Like This"` + 1-Click **Auto-Blend** & **Auto-Compare** on Detail, and dynamic `"Picked From Your Watch History"` quick pairs on `/blend` & `/compare`.
+  - `services/moviebox-bridge/src/catalog/stream-resolver.ts`, `packages/providers/src/registry.ts`, & `services/moviebox-bridge/src/server.ts`: Audited Movie/TV/Anime across all servers, deprioritized HTML landing URLs (`?id=`/`greenmotors.club`) below real media streams, added 8s auto-skip failover in `VelCinePlayer.tsx`, and added `MultiEngineRegistry.reportPlaybackHealth` + `POST /api/providers/:id/report-health`.
+  - `apps/web/test/sync-recommendations.test.ts` & `services/moviebox-bridge/test/provider-health-failover.test.ts`: Added unit & API coverage for mood detection, excluded-genre filtering, Auto-Blend/Auto-Compare, history pairs, and runtime provider health reporting.
+- **Verification Results:**
+  - `pnpm test:static`: **PASS** (`tsc --noEmit` 0 errors across all 4 packages, `scan-fake-ui.mjs` PASS, `scan-secrets.mjs` PASS)
+  - `pnpm test:api`: **PASS** (`16` files, `95/95` tests)
+  - `pnpm -r test`: **PASS** (`@velcine/providers` `9/9`, `@velcine/db` `84/84`, `@velcine/moviebox-bridge` `95/95`, `@velcine/web` `74/74` -> **`262/262` passed**)
+  - `pnpm --filter @velcine/web build`: **PASS** (`2777 modules` in `31.67s`)
+  - `pnpm test:hunter`: **PASS** (`8/8` tests in `2.9m`)
+
+
+## 2026-12-02T14:54:00Z — Watch / Player Top Bar Overflow, Duplicate Controls & Header Polish
+- **Files Found & Modified:**
+  - `apps/web/src/components/player/VelCinePlayer.tsx`: Removed 2 duplicate `Up Next` buttons injected inside mobile and desktop left title blocks; added `data-testid="desktop-player-topbar"` with `overflow-hidden` and `min-w-0 shrink` center group + `shrink-0` right controls; compacted `Server 2` (`(Multi-Audio)` at `2xl:`), `Switch Server`, `Up Next`, and `Episodes` labels below `2xl`; removed redundant `HD/4K Ready` top-bar badge; constrained audio select (`max-w-[96px]`).
+  - `apps/web/src/components/party/WatchPartyTheater.tsx`: Added `overflow-x-hidden` on top bar container (`line 884`).
+  - `apps/web/e2e/player-header-bounds.spec.ts`: Added 4-viewport Playwright assertion verifying `<= 1` `Up Next` button, `0` clipped controls, and `scrollWidth <= innerWidth + 1` at `1280×720`, `1440×900`, `768×1024`, and `390×844`.
+- **Verification Results:**
+  - `pnpm test:static`: **PASS** (`tsc --noEmit` 0 errors, `scan-fake-ui.mjs` PASS, `scan-secrets.mjs` PASS)
+  - `pnpm test:api`: **PASS** (`16` files, `95/95` tests)
+  - `pnpm -r test`: **PASS** (`@velcine/providers` `9/9`, `@velcine/db` `84/84`, `@velcine/moviebox-bridge` `95/95`, `@velcine/web` `74/74` -> **`262/262` passed**)
+  - `pnpm --filter @velcine/web build`: **PASS** (`2777` modules in `23.09s`)
+  - `npx playwright test e2e/player-header-bounds.spec.ts --workers=1 --reporter=list`: **PASS** (`4/4` tests in `37.0s`)
+
+
+## 2026-12-02T16:02:00Z — One-Click Global URL Launcher (`VelCine-Controller.bat`), Detached Supervisor & Diagnostics
+- **Files Created & Touched:**
+  - `VelCine-Controller.bat` & `scripts/launcher/velcine-ui.ps1`: Created root one-click launcher opening a compact `600×500` dark-mode WPF controller (`-WindowStyle Hidden`, no lingering `cmd.exe` window) with `RUNNING`/`PARTIAL`/`STOPPED` badge, Global URL copy/open bar, Start/Restart/Stop/Check APIs & Code/View Log History controls, and 3 tabs.
+  - `scripts/launcher/velcine-daemon.ps1`: Detached background supervisor starting Bridge (`:8080`), Web (`:5173`), Rust Engine (`:8787`), ML API (`:8000`), and `cloudflared` tunnel hidden, persisting PIDs & `globalUrl` to `logs/launcher/state.json`, monitoring crashes into `errors-history.log` & `session-history.log`, and cleanly killing process trees on `Stop`.
+  - `scripts/launcher/velcine-diagnostics.ps1`: Checks `.env` keys without logging raw secrets, probes local ports & upstream APIs (TMDB, AniList, Bangumi, iptv-org), scans runtime logs, and runs `pnpm -r typecheck` (`-Full`) to report broken-code file/line diagnostics.
+  - `.gitignore`: Added `logs/launcher/`.
+- **Verification Results:**
+  - PowerShell AST syntax parse (`velcine-daemon.ps1`, `velcine-diagnostics.ps1`, `velcine-ui.ps1`): **PASS**
+  - `git check-ignore -v logs/launcher/*`: **PASS**
+  - `velcine-diagnostics.ps1 -Full`: **PASS** (`4/4` local services `HTTP 200`, `4/4` upstream APIs `HTTP 200`, `4/4` required `.env` keys `OK`, `0` code errors)
+  - `pnpm test:static`: **PASS** (`tsc --noEmit` 0 errors, `scan-fake-ui.mjs` PASS, `scan-secrets.mjs` PASS)
+
+
+## 2026-12-02T17:37:00Z — Player Audio/Quality Sync, Server Cleanup, 3-View Robot Sync AI & Roaming Companion Pet
+- **Files Created & Touched:**
+  - `apps/web/src/utils/playbackPrefs.ts`: Created shared audio/quality normalization, subtitle/quality/audio deduplication (`deduplicateSubtitles`, `deduplicateQualities`, `deduplicateQualityLabels`, `deduplicateAudioTracks`), honest dub matching (`resolveAudioTrackAvailability`), and synchronized storage persistence (`loadSavedPlaybackPrefs`, `savePlaybackPrefs`).
+  - `services/moviebox-bridge/src/catalog/stream-resolver.ts`: Filtered confirmed HTML landing traps (`greenmotors.club` / `?id=`), prioritized `1080p`/`720p` H.264 streams over multi-GB `2160p` cold MP4s, and deduplicated normalized subtitle/quality outputs.
+  - `apps/web/src/components/player/ArtPlayerEngine.tsx`, `apps/web/src/components/player/VelCinePlayer.tsx`, `apps/web/src/components/details/MediaDetailPage.tsx`, & `apps/web/src/App.tsx`: Deduplicated ENG (OpenSubtitles)/480p controls; fixed Hindi/dub selection consistency & honest source availability banner (`artplayer-audio-honest-note` / `player-audio-availability-note`); enabled immediate Watch launch with chosen audio/quality from `MediaDetailPage`; increased server/direct-stream failover timeouts (`20s`/`25s`) so live Server 2 streams resolve & buffer cleanly.
+  - `apps/web/src/components/sync/SyncRobotMascot.tsx` & `apps/web/src/components/sync/SyncChatDrawer.tsx`: Built animated 3D-shaded white/violet SVG robot mascot (`prefers-reduced-motion` compliant) and redesigned Sync AI into the 3-screen deep violet/indigo assistant (`Welcome -> Hub -> Chat`) with contextual speech bubbles, Web Speech fallback banner, and online fix ensuring `OfflineIntentRouter` never bypasses full mood/card recommendations.
+  - `apps/web/src/components/sync/SyncCompanionPet.tsx` & `apps/web/src/components/navbar/TubelightNavbar.tsx`: Added persisted `Sync AI Pet` toggle (`velcine_sync_pet_enabled_v1`) to the `VC` dropdown menu and perimeter-roaming robot companion with contextual `Review This Movie`, `Voice Ask`, `Open Full Sync AI`, and `Hide Pet` controls.
+  - `apps/web/test/sync-pet-detail-sync.test.ts` & `apps/web/e2e/sync-pet-and-detail.spec.ts`: Added unit & E2E coverage for Detail audio/quality launch sync, subtitle/quality dedup, Sync AI 3-view/mood flow, and VC dropdown Sync AI Pet toggle.
+- **Verification Results:**
+  - `pnpm test:static`: **PASS** (`tsc --noEmit` 0 errors across all 4 packages, `scan-fake-ui.mjs` PASS, `scan-secrets.mjs` PASS)
+  - Monorepo Unit/API Tests (`vitest`): `@velcine/providers` **9/9**, `@velcine/db` **84/84**, `@velcine/moviebox-bridge` (`pnpm test:api`) **95/95**, `@velcine/web` **80/80** (**268/268 total**)
+  - `pnpm --filter @velcine/web build`: **PASS** (`2780 modules`, `28.20s`)
+  - Playwright E2E (`sync-pet-and-detail.spec.ts` + `player-header-bounds.spec.ts`): **PASS** (`7/7` in `1.6m`)
+  - Playwright `real-quality-gate.spec.ts` Test 4 (`Real Video Playback Progression, Audio Auto-Switch`): **PASS** (`t1=0.22s -> t2=2.64s`, `32.8s`)
+  - `pnpm test:hunter` (`zero-tolerance-audit.spec.ts`): **PASS** (`8/8`)
+
+
+## 2026-12-02T18:04:15Z — Sync AI Header/Chip Layout Fix & `awesome-codex-pet` Companion Upgrade
+- **Files Touched:**
+  - `apps/web/src/components/sync/SyncChatDrawer.tsx`: Extracted `Welcome`/`Hub`/`Chat` controls out of `sync-drawer-header` into dedicated `sync-stage-switcher` bar underneath to prevent header overlap on narrow widths; switched `sync-quick-mood-chips` to `flex flex-wrap items-center gap-1.5` so no chip is clipped horizontally.
+  - `apps/web/src/components/sync/SyncRobotMascot.tsx`: Added multi-state expressions & animations (`walking-left`, `walking-right`, `waving`, `curious`, `sleeping`, `happy`, blinking cadence, gaze tracking, `Zzz` sleep indicator).
+  - `apps/web/src/components/sync/SyncCompanionPet.tsx`: Adopted `awesome-codex-pet` `PointerEvent` drag gesture recognition + `requestAnimationFrame` physics roaming constrained to bottom-right safe corridor, added `collidesWithProtectedControl` DOM bounding-box avoidance (never overlapping `Watch Now`, `More Info`, bottom nav, or inputs), and anchored `sync-pet-menu` / `sync-pet-hover-tip` absolutely above the `62×62` pod (`top-[calc(100%+10px)]` fallback when near top edge).
+  - `apps/web/test/sync-pet-detail-sync.test.ts` & `apps/web/e2e/sync-pet-and-detail.spec.ts`: Expanded unit coverage for all robot states + `sync-stage-switcher` and added Playwright bounding-box checks at `390×844` and `1280×720` verifying zero header overlap, zero clipped mood chips, and zero Pet overlap on primary CTAs.
+- **Verification Results:**
+  - `pnpm test:static`: **PASS** (`tsc --noEmit` 0 errors across all 4 packages, `scan-fake-ui.mjs` PASS, `scan-secrets.mjs` PASS)
+  - `pnpm -r test`: **PASS** (`@velcine/providers` **9/9**, `@velcine/db` **84/84**, `@velcine/moviebox-bridge` **95/95**, `@velcine/web` **80/80** -> **268/268 total**)
+  - `pnpm --filter @velcine/web build`: **PASS** (`2780 modules`, `28.91s`)
+  - Playwright E2E (`e2e/sync-pet-and-detail.spec.ts` + `e2e/player-header-bounds.spec.ts`): **PASS** (**8/8** in `1.8m`)
+
+
+## 2026-12-02T18:36:00Z — Real Codex Pets Engine (`eva-coder` via `npx codex-pets`) & Transparent Frosted-Glass Sync AI UI
+- **Files Created & Touched:**
+  - `scripts/sync-codex-pets.mjs` & `package.json`: Created `pnpm pet:sync` script scanning `~/.codex/pets/` and `apps/web/public/codex-pets/`, copying `pet.json` + `spritesheet.webp`, and generating `apps/web/public/codex-pets/registry.json` (synced `eva-coder` & `boba`).
+  - `services/moviebox-bridge/src/server.ts`: Added `GET /api/pets` & `GET /api/pets/:petId/:file` to serve bundled + local CLI-installed Codex pets safely.
+  - `apps/web/src/utils/codexPets.ts` & `apps/web/src/components/CodexPetSprite.tsx`: Built Codex Pet V2 8×9 (`192×208` cell) sprite-sheet engine with `requestAnimationFrame` frame stepping across `idle`, `walk`, `talking`, `thinking`, `happy`, `listening`, and `sleep` (`45s` idle), plus `useReducedMotion()` guard.
+  - `apps/web/src/components/sync/SyncChatDrawer.tsx`, `apps/web/src/components/sync/SyncCompanionPet.tsx`, `apps/web/src/components/navbar/TubelightNavbar.tsx`, & `apps/web/src/App.tsx`: Switched Sync AI mascot & Roaming Pet to `<CodexPetSprite>` (`eva-coder` default), added `Switch Pet` in the pet bubble and `Active Pet` dropdown (`navbar-active-pet-select`) in `VC` menu, and upgraded Sync AI to transparent frosted glassmorphism (`bg-[#0b0d16]/55 backdrop-blur-2xl`, `inset 0 1px 0 rgba(255,255,255,0.18)`, `bg-white/[0.06]` cards/chips/bar).
+  - `apps/web/test/sync-pet-detail-sync.test.ts` & `apps/web/e2e/sync-pet-and-detail.spec.ts`: Added unit & E2E verification for `/codex-pets/eva-coder/{pet.json,spritesheet.webp}` HTTP `200`, `<CodexPetSprite>` in Sync AI & Roaming Pet, `VC` pet switcher, and zero header/chip/CTA overlap.
+- **Verification Results:**
+  - `pnpm test:static`: **PASS** (`tsc --noEmit` 0 errors across all 4 packages, `scan-fake-ui.mjs` PASS, `scan-secrets.mjs` PASS)
+  - `pnpm -r test`: **PASS** (`@velcine/providers` **9/9**, `@velcine/db` **84/84**, `@velcine/moviebox-bridge` **95/95**, `@velcine/web` **80/80** -> **268/268 total**)
+  - `pnpm --filter @velcine/web build`: **PASS** (`2781 modules`, `29.83s`)
+  - Playwright E2E (`e2e/sync-pet-and-detail.spec.ts` + `e2e/player-header-bounds.spec.ts`): **PASS** (**8/8** in `1.9m`)
+
+
+## 2026-12-02T18:53:00Z — Pet Size Slider (`48–200px`) & Shell-Safe CLI Pet Installer in `VC` Dropdown
+- **Files Created & Touched:**
+  - `services/moviebox-bridge/src/pets/codex-pet-installer.ts` & `services/moviebox-bridge/src/server.ts`: Implemented `parseCodexPetInstallInput`, `syncCodexPetsToPublic`, and `installCodexPetCli` (strict `/^[a-z0-9][a-z0-9-]{0,63}$/i` validation, shell-injection rejection, `execFile` with `shell: false`), mounted at `POST /api/pets/install`.
+  - `apps/web/src/utils/codexPets.ts`, `apps/web/src/components/CodexPetSprite.tsx`, `apps/web/src/components/sync/SyncCompanionPet.tsx`, `apps/web/src/components/navbar/TubelightNavbar.tsx`, & `apps/web/src/App.tsx`: Added persisted Pet Size slider (`48`–`200px`, step `4`, default `96px`, `velcine_sync_pet_size_v1`, `Reset` button), live resize broadcast, transparent borderless `overflow-visible` roaming sprite, and `VC` dropdown CLI installer input (`navbar-pet-cli-input`) + inline status (`navbar-pet-cli-status`).
+  - `services/moviebox-bridge/test/codex-pet-installer.test.ts` & `apps/web/test/sync-pet-detail-sync.test.ts`: Added unit & Supertest coverage for CLI parsing, shell-injection rejection (`HTTP 400`), size clamping (`48..200`), and `CodexPetSprite` custom pixel sizing.
+- **Verification Results:**
+  - `pnpm test:static`: **PASS** (`tsc --noEmit` 0 errors across all 4 packages, `scan-fake-ui.mjs` PASS, `scan-secrets.mjs` PASS)
+  - `pnpm -r test`: **PASS** (`@velcine/providers` **9/9**, `@velcine/db` **84/84**, `@velcine/moviebox-bridge` **98/98**, `@velcine/web` **80/80** -> **271/271 total**)
+  - `pnpm --filter @velcine/web build`: **PASS** (`2781 modules`, `28.20s`)
+
+
+## 2026-12-15T06:12:00Z — Whole-Website Startup Fix & End-to-End Verification
+- **Root Cause Fixed:**
+  - `steamwebhelper.exe` was bound to `127.0.0.1:8080` returning `404`, blocking `@velcine/moviebox-bridge` and hijacking Vite `/api/*` proxies.
+  - `npx tsx` in `velcine-daemon.ps1` hung on an interactive install prompt, and `pnpm --filter @velcine/moviebox-bridge exec tsx` failed because `tsx` is not in `moviebox-bridge/package.json`.
+- **Files Touched:**
+  - `apps/web/vite.config.ts`: Added `resolveBridgeTarget()` (`BRIDGE_PORT` / `.cache/bridge-port` fallback `8080`), updated all `/api/*` and `/ws/party` proxy targets, and added `/api/pets` proxy.
+  - `scripts/dev-all.mjs` & `scripts/launcher/velcine-daemon.ps1`: Added free-port detection (`8080..18080` -> `.cache/bridge-port`), passed `PORT` / `BRIDGE_PORT`, and switched Bridge launch to non-interactive `npx --yes tsx services/moviebox-bridge/src/server.ts`.
+- **Verification Results:**
+  - Live Endpoints: `http://localhost:5173/`, `/api/health`, `http://127.0.0.1:8081/api/health`, `http://127.0.0.1:8787/health`, `http://127.0.0.1:8000/health`, `/api/providers` (`nxsha` & `tgvid` enabled), `/api/pets`, and `/api/search?q=Inception` (`10` results) all `200 OK`.
+  - `pnpm test:static`: **PASS**
+  - `pnpm -r test`: **PASS** (`@velcine/providers` `10/10`, `@velcine/db` `84/84`, `@velcine/moviebox-bridge` `98/98`, `@velcine/web` `80/80` = `272/272`)
+  - Playwright E2E: `sync-pet-and-detail.spec.ts` + `player-header-bounds.spec.ts` **8/8 PASS** (`49.6s`); `zero-tolerance-audit.spec.ts` **8/8 PASS** (`1.5m`).
+
+
+## 2026-12-15T06:48:30Z — Standalone Android APK Engine Upgrade & Capacitor Sync
+- **Files Touched:**
+  - `apps/web/vite.config.ts`: Added `envDir: path.resolve(__dirname, '../..')` so Vite reads `VITE_TMDB_API_KEY` from workspace root `.env`.
+  - `apps/web/src/services/standaloneNativeEngine.ts`: Added `STANDALONE_TMDB_GENRES` mapping, TMDB Pan-India/Bollywood/South Indian/K-Drama/TV discovery rails in `getStandaloneHomeRails()`, and `resolveStandaloneTmdbId(title, mediaType, imdbId)` for IMDb→TMDB resolution.
+  - `apps/web/src/services/catalogClient.ts`: Added `isStandaloneMode()` + `StandaloneNativeEngine` fallbacks for `searchAllTabs()` and `fetchTrendingPage()`.
+  - `apps/web/src/components/player/VelCinePlayer.tsx`: Filtered out bridge-only/unconfigured servers in Standalone Mode (`moviebox-rust`, unconfigured `direct-hls-dash`/`jellyfin-server`, metadata-only `stremio-addon`), skipped `/api/providers` fetch in Standalone Mode, and resolved missing TMDB IDs via `StandaloneNativeEngine.resolveStandaloneTmdbId()`.
+- **Verification Results:**
+  - `pnpm test:static`: **PASS**
+  - `pnpm -r test`: **PASS** (`272/272`: `@velcine/providers` `10/10`, `@velcine/db` `84/84`, `@velcine/moviebox-bridge` `98/98`, `@velcine/web` `80/80`)
+  - `VITE_STANDALONE_DEFAULT=true pnpm --filter @velcine/web build`: **PASS** (`2782 modules`, `14.92s`)
+  - `npx cap sync android` (`apps/web`): **PASS**
+  - Note: Local Windows host has no `java` / `ANDROID_HOME` installed; `.apk` binary assembly runs via `.github/workflows/build-android-apk.yml` or Android Studio (`apps/web/android`).

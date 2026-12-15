@@ -1,3 +1,4 @@
+import { createTmdbEmbedProviders } from './adapters/tmdb-embeds';
 import { CinemaEmbedAdapter } from './adapters/cinema-embed';
 import { DirectHlsDashAdapter } from './adapters/direct-hls-dash';
 import { JellyfinServerAdapter } from './adapters/jellyfin-server';
@@ -32,6 +33,7 @@ export class MultiEngineRegistry {
       this.register(new StremioHttpAddonAdapter());
       this.register(new DirectHlsDashAdapter());
       this.register(new JellyfinServerAdapter());
+      for (const provider of createTmdbEmbedProviders()) this.register(provider);
     }
   }
 
@@ -110,6 +112,9 @@ export class MultiEngineRegistry {
         ...provider.metadata.config,
         ...updates.config,
       };
+      if (providerId === 'cinema-embed' && provider.metadata.config.originUrl?.replace(/\/+$/, '') === 'https://embed.cinelite.xyz') {
+        provider.metadata.config.originUrl = 'https://embed.cinelite.st';
+      }
     }
 
     return { ...provider.metadata };
@@ -236,6 +241,17 @@ export class MultiEngineRegistry {
     this.healthRecords.set(providerId, record);
     provider.metadata.availabilityStatus = res.status;
     return record;
+  }
+
+  reportPlaybackHealth(providerId: string, ok: boolean, latencyMs = 0, error?: string): ProviderHealthRecord | null {
+    const provider = this.providers.get(providerId);
+    if (!provider) return null;
+    if (ok) {
+      this.recordHealth(providerId, 'online', latencyMs);
+    } else {
+      this.recordFailure(providerId, 'Live Playback', error || 'Stream timed out or failed');
+    }
+    return this.healthRecords.get(providerId) || null;
   }
 
   getHealthRecords(): ProviderHealthRecord[] {

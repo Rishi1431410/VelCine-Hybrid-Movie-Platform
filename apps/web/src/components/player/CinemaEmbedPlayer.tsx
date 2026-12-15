@@ -60,7 +60,7 @@ export function CinemaEmbedPlayer({
         providerConfig
           ? {
             config: {
-              originUrl: providerConfig.originUrl || 'https://embed.cinelite.xyz',
+              originUrl: providerConfig.originUrl || 'https://embed.cinelite.st',
               movieTemplate: providerConfig.movieTemplate || '/movie/{tmdbId}',
               tvTemplate: providerConfig.tvTemplate || '/tv/{tmdbId}/{season}/{episode}',
               animeTemplate: providerConfig.animeTemplate || '/anime/{anilistId}/{episode}',
@@ -72,11 +72,11 @@ export function CinemaEmbedPlayer({
   );
 
   const allowedOrigin = useMemo(() => {
-    const raw = adapter.metadata.config.originUrl || 'https://embed.cinelite.xyz';
+    const raw = adapter.metadata.config.originUrl || 'https://embed.cinelite.st';
     try {
       return new URL(raw).origin;
     } catch {
-      return 'https://embed.cinelite.xyz';
+      return 'https://embed.cinelite.st';
     }
   }, [adapter]);
 

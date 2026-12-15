@@ -14,6 +14,14 @@ import { LiveSubtitleCustomizer, SubtitleStyleSettings } from './LiveSubtitleCus
 import { VelCineLoader } from '../common/VelCineLoader';
 import { cn } from '../../lib/utils';
 import {
+  deduplicateAudioTracks,
+  deduplicateQualities,
+  deduplicateSubtitles,
+  normalizeLanguageCode,
+  normalizeQualityLabel,
+  resolveAudioTrackAvailability,
+} from '../../utils/playbackPrefs';
+import {
   enableKeepAwake,
   disableKeepAwake,
   setupMediaSession,
@@ -146,9 +154,10 @@ export function ArtPlayerEngine({
   const [selectedQualityLabel, setSelectedQualityLabel] = useState<string>(
     preferredQuality || qualities[0]?.quality || 'Auto'
   );
+  const dedupedInitialSubs = deduplicateSubtitles(initialSubtitles);
   const [nativeAudioTracks, setNativeAudioTracks] = useState<NormalizedAudioTrack[]>([]);
-  const [availableSubtitles, setAvailableSubtitles] = useState<NormalizedSubtitleTrack[]>(initialSubtitles);
-  const [activeSubUrl, setActiveSubUrl] = useState<string>(initialSubtitles[0]?.url || '');
+  const [availableSubtitles, setAvailableSubtitles] = useState<NormalizedSubtitleTrack[]>(dedupedInitialSubs);
+  const [activeSubUrl, setActiveSubUrl] = useState<string>(dedupedInitialSubs[0]?.url || '');
   const [subtitlesEnabled, setSubtitlesEnabled] = useState<boolean>(true);
   const [isSubtitleCustomizerOpen, setIsSubtitleCustomizerOpen] = useState<boolean>(false);
   const [autoSkipIntro, setAutoSkipIntro] = useState<boolean>(false);
@@ -208,11 +217,13 @@ export function ArtPlayerEngine({
   subtitleSettingsRef.current = subtitleSettings;
 
   useEffect(() => {
-    if (preferredQuality && preferredQuality !== 'Auto' && qualities.length > 0) {
-      const hit = qualities.find(
+    const cleanQuals = deduplicateQualities(qualities);
+    if (preferredQuality && preferredQuality !== 'Auto' && cleanQuals.length > 0) {
+      const targetNorm = normalizeQualityLabel(preferredQuality).toLowerCase();
+      const hit = cleanQuals.find(
         (q) =>
-          q.quality.toLowerCase().includes(preferredQuality.toLowerCase()) ||
-          q.resolution.toLowerCase().includes(preferredQuality.toLowerCase())
+          q.quality.toLowerCase().includes(targetNorm) ||
+          q.resolution.toLowerCase().includes(targetNorm)
       );
       if (hit) {
         setSelectedQualityUrl(hit.url);
@@ -221,24 +232,42 @@ export function ArtPlayerEngine({
       }
     }
     setSelectedQualityUrl(streamUrl);
-    if (qualities[0]?.quality) {
-      setSelectedQualityLabel(qualities[0].quality);
-    }
+    setSelectedQualityLabel(
+      cleanQuals[0]?.quality || normalizeQualityLabel(preferredQuality) || 'Auto'
+    );
   }, [streamUrl, preferredQuality, qualities]);
 
   useEffect(() => {
     if (preferredAudio) {
       setSelectedAudioLang(preferredAudio);
+      // Apply matching native HLS/Shaka audio track if already initialized
+      const targetCode = normalizeLanguageCode(preferredAudio);
+      if (hlsInstanceRef.current && Array.isArray(hlsInstanceRef.current.audioTracks)) {
+        const idx = hlsInstanceRef.current.audioTracks.findIndex(
+          (t, i) =>
+            normalizeLanguageCode(t.lang || t.name || `track_${i}`) === targetCode
+        );
+        if (idx >= 0) hlsInstanceRef.current.audioTrack = idx;
+      } else if (shakaInstanceRef.current && targetCode !== 'original') {
+        try {
+          const langs = shakaInstanceRef.current.getAudioLanguages?.() || [];
+          const hitLang = langs.find((l) => normalizeLanguageCode(l) === targetCode);
+          if (hitLang) shakaInstanceRef.current.selectAudioLanguage(hitLang);
+        } catch {
+          // Non-fatal
+        }
+      }
     } else if (audioTracks[0]?.language) {
       setSelectedAudioLang(audioTracks[0].language);
     }
   }, [preferredAudio, audioTracks]);
 
   useEffect(() => {
-    if (initialSubtitles.length > 0) {
-      setAvailableSubtitles(initialSubtitles);
+    const cleanSubs = deduplicateSubtitles(initialSubtitles);
+    if (cleanSubs.length > 0) {
+      setAvailableSubtitles(cleanSubs);
       if (!activeSubUrl) {
-        setActiveSubUrl(initialSubtitles[0].url);
+        setActiveSubUrl(cleanSubs[0].url);
       }
     }
   }, [initialSubtitles, activeSubUrl]);
@@ -256,8 +285,11 @@ export function ArtPlayerEngine({
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!active || !Array.isArray(data?.subtitles) || data.subtitles.length === 0) return;
-        setAvailableSubtitles(data.subtitles);
-        setActiveSubUrl(data.subtitles[0].url);
+        const cleanFallbackSubs = deduplicateSubtitles(data.subtitles);
+        setAvailableSubtitles(cleanFallbackSubs);
+        if (cleanFallbackSubs[0]?.url) {
+          setActiveSubUrl(cleanFallbackSubs[0].url);
+        }
       })
       .catch(() => {});
 
@@ -644,13 +676,13 @@ export function ArtPlayerEngine({
         : {}),
     });
 
-    // 15-second Direct-Player Playback Watchdog: allow cold 1080p/4K MP4 moov range fetches before failing over
+    // 25-second Direct-Player Playback Watchdog: allow cold 1080p/4K MP4 moov range fetches before failing over
     if (!isTestEnv && selectedQualityUrl) {
       stallTimer = setTimeout(() => {
         if (!metadataReady) {
           triggerWatchdogFailover('Server stalled — switching to next server...');
         }
-      }, 15000);
+      }, 25000);
     }
 
     // Guarantee crossOrigin="anonymous" for cross-origin WebVTT tracks
@@ -834,16 +866,21 @@ export function ArtPlayerEngine({
     setTimeout(() => setSeekFeedback((prev) => ({ ...prev, show: false })), 600);
   };
 
-  const effectiveAudioTracks: NormalizedAudioTrack[] =
+  const effectiveAudioTracks: NormalizedAudioTrack[] = deduplicateAudioTracks(
     audioTracks.length > 0
       ? audioTracks
       : nativeAudioTracks.length > 0
         ? nativeAudioTracks
-        : [{ id: 'original', language: 'original', label: 'Original Audio', isDefault: true }];
+        : [{ id: 'original', language: 'original', label: 'Original Audio', isDefault: true }]
+  );
 
+  const audioAvailability = resolveAudioTrackAvailability(effectiveAudioTracks, selectedAudioLang);
+  const actualAudioSelectValue = audioAvailability.activeTrack?.language || effectiveAudioTracks[0]?.language || 'original';
+
+  const cleanQualities = deduplicateQualities(qualities);
   const qualityChoices: Array<{ label: string; url: string }> =
-    qualities.length > 0
-      ? qualities.map((q) => ({ label: q.quality || q.resolution, url: q.url }))
+    cleanQualities.length > 0
+      ? cleanQualities.map((q) => ({ label: q.quality || q.resolution, url: q.url }))
       : [{ label: selectedQualityLabel || 'Auto', url: streamUrl }];
 
   const handleAudioSelectChange = (val: string) => {
@@ -897,7 +934,7 @@ export function ArtPlayerEngine({
             <span>Audio:</span>
             <select
               data-testid="artplayer-audio-select"
-              value={selectedAudioLang}
+              value={actualAudioSelectValue}
               onChange={(e) => handleAudioSelectChange(e.target.value)}
               className="px-2 py-0.5 rounded-md bg-black/70 border border-white/15 text-[#F4F1EA] text-[11px] font-mono focus:outline-none focus:border-[#E11D48] cursor-pointer"
             >
@@ -907,6 +944,14 @@ export function ArtPlayerEngine({
                 </option>
               ))}
             </select>
+            {audioAvailability.missingRequestedDub && (
+              <span
+                data-testid="artplayer-audio-honest-note"
+                className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px]"
+              >
+                {audioAvailability.requestedLabel} N/A · {audioAvailability.activeTrack?.label || 'Original Audio'} active
+              </span>
+            )}
           </label>
 
           <label className="flex items-center gap-1.5 text-[11px] font-mono text-[#8E95A5]">

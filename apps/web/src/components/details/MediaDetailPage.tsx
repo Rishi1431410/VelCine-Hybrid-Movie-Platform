@@ -20,6 +20,7 @@ import {
   Bell,
   RotateCcw,
   Maximize2,
+  GitMerge,
 } from 'lucide-react';
 import { IVelCineLocalStore, WatchProgress } from '@velcine/db';
 import { shareContent, scheduleTitleReminder } from '../../native/nativeActions';
@@ -34,7 +35,26 @@ import { EpisodeNavigator, NavigatorEpisode } from '../episodes/EpisodeNavigator
 import { useAmbientPosterColor } from '../../context/AmbientColorContext';
 import { CatalogClient, CatalogEpisode, ResolvedPlayData } from '../../services/catalogClient';
 import { EpisodeItem } from '../player/InPlayerEpisodeDrawer';
+import {
+  pickBestComplementaryPair,
+  pickClosestCompareAlternative,
+  scoreRecommendationsForTitle,
+} from '../../utils/recommendationEngine';
+import {
+  deduplicateQualities,
+  formatAudioLangLabel,
+  loadSavedPlaybackPrefs,
+  normalizeLanguageCode,
+  normalizeQualityLabel,
+  savePlaybackPrefs,
+} from '../../utils/playbackPrefs';
 import { cn } from '../../lib/utils';
+
+export interface PlaybackLaunchOptions {
+  preferredAudio?: string;
+  preferredQuality?: string;
+  preferredDubId?: string;
+}
 
 interface MediaDetailPageProps {
   movie: FeaturedMovie;
@@ -47,7 +67,8 @@ interface MediaDetailPageProps {
     sourceUrl?: string,
     season?: number,
     episode?: number,
-    episodes?: EpisodeItem[]
+    episodes?: EpisodeItem[],
+    options?: PlaybackLaunchOptions
   ) => void;
   onStartWatchParty: (movie: FeaturedMovie) => void;
   onToggleWatchlist: (movie: FeaturedMovie) => void;
@@ -56,6 +77,8 @@ interface MediaDetailPageProps {
   onOpenCollection?: (collectionId: number) => void;
   onSelectGenre?: (mediaType: 'movie' | 'tv' | 'anime', genreLabel: string) => void;
   onQuickCompare?: (movie: FeaturedMovie) => void;
+  onAutoCompare?: (pickA: FeaturedMovie, pickB: FeaturedMovie | null) => void;
+  onAutoBlend?: (pickA: FeaturedMovie, pickB: FeaturedMovie | null) => void;
   onOpenMovieMap?: (movie: FeaturedMovie) => void;
 }
 
@@ -73,11 +96,19 @@ export function MediaDetailPage({
   onOpenCollection,
   onSelectGenre,
   onQuickCompare,
+  onAutoCompare,
+  onAutoBlend,
   onOpenMovieMap,
 }: MediaDetailPageProps) {
   const [resolvedStream, setResolvedStream] = useState<ResolvedPlayData | null>(null);
   const [isResolving, setIsResolving] = useState<boolean>(false);
-  const [selectedQuality, setSelectedQuality] = useState<string>(movie.maxQuality || movie.quality || '1080p');
+  const [selectedQuality, setSelectedQuality] = useState<string>(() => {
+    const saved = loadSavedPlaybackPrefs().quality;
+    return saved && saved !== 'Auto'
+      ? saved
+      : normalizeQualityLabel(movie.maxQuality || movie.quality || '1080p');
+  });
+  const [selectedAudioLang, setSelectedAudioLang] = useState<string>(() => loadSavedPlaybackPrefs().audio || 'en');
   const [selectedDubId, setSelectedDubId] = useState<string | undefined>(undefined);
   const [episodes, setEpisodes] = useState<CatalogEpisode[]>([]);
   const [seasons, setSeasons] = useState<number[]>([1]);
@@ -314,11 +345,29 @@ export function MediaDetailPage({
     [movie, enrichedExternalIds]
   );
 
-  const activeQualityLabel = selectedQuality || movie.maxQuality || movie.quality;
+  const activeQualityLabel = normalizeQualityLabel(selectedQuality || movie.maxQuality || movie.quality || '1080p');
   const currentStreamUrl =
-    resolvedStream?.availableQualities.find((q) => q.quality === selectedQuality)?.url ||
+    resolvedStream?.availableQualities.find(
+      (q) => normalizeQualityLabel(q.quality).toLowerCase() === activeQualityLabel.toLowerCase()
+    )?.url ||
     resolvedStream?.streamUrl ||
     movie.streamUrl;
+
+  const launchWithSelection = (overrides?: { audio?: string; dubId?: string; quality?: string }) => {
+    const nextAudio = overrides?.audio ?? selectedAudioLang;
+    const nextQuality = normalizeQualityLabel(overrides?.quality ?? selectedQuality);
+    const nextDubId = overrides?.dubId ?? selectedDubId;
+    savePlaybackPrefs({ audio: nextAudio, quality: nextQuality });
+    const targetUrl =
+      resolvedStream?.availableQualities.find(
+        (q) => normalizeQualityLabel(q.quality).toLowerCase() === nextQuality.toLowerCase()
+      )?.url || currentStreamUrl;
+    onPlayMovie(enrichedMovie, targetUrl, selectedSeason, 1, playerEpisodes, {
+      preferredAudio: nextAudio,
+      preferredQuality: nextQuality,
+      preferredDubId: nextDubId,
+    });
+  };
 
   const watchButtonLabel = isAnime
     ? `Watch Episode 1 (${activeQualityLabel})`
@@ -474,7 +523,8 @@ export function MediaDetailPage({
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => onPlayMovie(enrichedMovie, currentStreamUrl, selectedSeason, 1, playerEpisodes)}
+                data-testid="detail-watch-btn"
+                onClick={() => launchWithSelection()}
                 className="px-6 py-3 rounded-full bg-[#F4F1EA] hover:bg-white text-[#08090C] text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center gap-2 shadow-xl active:scale-95"
               >
                 {isResolving ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} fill="currentColor" />}
@@ -521,14 +571,39 @@ export function MediaDetailPage({
                 <span>{inWatchlist ? 'In Watchlist' : 'Add to Watchlist'}</span>
               </button>
 
-              {onQuickCompare && (
+              {(onAutoCompare || onQuickCompare) && (
                 <button
                   type="button"
-                  onClick={() => onQuickCompare(enrichedMovie)}
+                  data-testid="detail-auto-compare-btn"
+                  onClick={() => {
+                    const pool = [...apiSimilarMovies, ...similarMovies];
+                    if (onAutoCompare) {
+                      const alt = pickClosestCompareAlternative(enrichedMovie, pool);
+                      onAutoCompare(enrichedMovie, alt);
+                    } else if (onQuickCompare) {
+                      onQuickCompare(enrichedMovie);
+                    }
+                  }}
                   className="px-4 py-3 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 text-xs sm:text-sm font-semibold text-[#F4F1EA] cursor-pointer flex items-center gap-2"
                 >
                   <Scale size={15} className="text-[#F59E0B]" />
-                  <span>Quick Compare</span>
+                  <span>Auto-Compare</span>
+                </button>
+              )}
+
+              {onAutoBlend && (
+                <button
+                  type="button"
+                  data-testid="detail-auto-blend-btn"
+                  onClick={() => {
+                    const pool = [...apiSimilarMovies, ...similarMovies];
+                    const bestPartner = pickBestComplementaryPair(enrichedMovie, pool);
+                    onAutoBlend(enrichedMovie, bestPartner);
+                  }}
+                  className="px-4 py-3 rounded-full bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/35 text-xs sm:text-sm font-semibold text-[#F59E0B] cursor-pointer flex items-center gap-2 transition-colors"
+                >
+                  <GitMerge size={15} />
+                  <span>Auto-Blend</span>
                 </button>
               )}
 
@@ -744,83 +819,117 @@ export function MediaDetailPage({
           </section>
         )}
 
-        {/* Audio Dubs & Stream Options */}
+        {/* Audio Dubs & Stream Options — click any option to apply & launch immediately */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="p-5 rounded-2xl bg-[#12151C] border border-white/5 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Volume2 size={15} className="text-[#F59E0B]" />
                 <h3 className="text-xs font-mono uppercase tracking-wider font-semibold text-[#F4F1EA]">
-                  Audio & Dub Language Tracks
+                  Audio &amp; Dub Language Tracks
                 </h3>
               </div>
               <span className="text-[11px] font-mono text-emerald-400">
-                {resolvedStream ? 'Multi-Audio Available' : 'Auto-Detecting'}
+                {resolvedStream?.availableDubs && resolvedStream.availableDubs.length > 1
+                  ? 'Click to Play Track'
+                  : 'Preferred Audio · Instant Launch'}
               </span>
             </div>
 
-            {resolvedStream?.availableDubs && resolvedStream.availableDubs.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {resolvedStream.availableDubs.map((dub) => {
-                  const isSelected =
-                    selectedDubId === dub.id || (!selectedDubId && dub.language.toLowerCase().includes('english'));
-                  return (
-                    <button
-                      key={dub.id}
-                      type="button"
-                      onClick={() => setSelectedDubId(dub.id)}
-                      className={cn(
-                        'px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-all',
-                        isSelected
-                          ? 'bg-[#E11D48]/20 border-[#E11D48] text-[#F4F1EA]'
-                          : 'bg-white/5 border-white/5 text-[#8E95A5] hover:text-[#F4F1EA]'
-                      )}
-                    >
-                      {dub.label}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="text-xs text-[#8E95A5] font-mono">Original Theatrical Audio • Dolby Atmos</p>
-            )}
+            {(() => {
+              const verifiedDubs =
+                resolvedStream?.availableDubs && resolvedStream.availableDubs.length > 0
+                  ? resolvedStream.availableDubs
+                  : [
+                    { id: 'pref_en', language: 'en', label: 'English (Original)' },
+                    { id: 'pref_hi', language: 'hi', label: 'Hindi' },
+                    { id: 'pref_es', language: 'es', label: 'Spanish' },
+                    { id: 'pref_ja', language: 'ja', label: 'Japanese' },
+                  ];
+              return (
+                <div className="flex flex-wrap gap-2" data-testid="detail-audio-tracks-grid">
+                  {verifiedDubs.map((dub) => {
+                    const normDub = normalizeLanguageCode(dub.language || dub.label);
+                    const isSelected =
+                      selectedDubId === dub.id ||
+                      normalizeLanguageCode(selectedAudioLang) === normDub;
+                    const verifiedTag = Boolean(resolvedStream?.availableDubs?.some((d) => d.id === dub.id));
+                    return (
+                      <button
+                        key={dub.id}
+                        type="button"
+                        data-testid={`detail-audio-track-${normDub}`}
+                        onClick={() => {
+                          setSelectedDubId(verifiedTag ? dub.id : undefined);
+                          setSelectedAudioLang(normDub);
+                          launchWithSelection({
+                            audio: normDub,
+                            dubId: verifiedTag ? dub.id : undefined,
+                          });
+                        }}
+                        title={`Watch immediately with ${dub.label} audio`}
+                        className={cn(
+                          'px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-all inline-flex items-center gap-1.5',
+                          isSelected
+                            ? 'bg-[#E11D48]/20 border-[#E11D48] text-[#F4F1EA]'
+                            : 'bg-white/5 border-white/5 text-[#8E95A5] hover:text-[#F4F1EA] hover:border-white/20'
+                        )}
+                      >
+                        <Play size={10} fill="currentColor" className={isSelected ? 'text-[#E11D48]' : 'text-[#F59E0B]'} />
+                        <span>{dub.label || formatAudioLangLabel(dub.language)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="p-5 rounded-2xl bg-[#12151C] border border-white/5 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Server size={15} className="text-[#E11D48]" />
                 <h3 className="text-xs font-mono uppercase tracking-wider font-semibold text-[#F4F1EA]">
                   Quality &amp; Playback Options
                 </h3>
               </div>
-              <span className="text-[11px] font-mono text-emerald-400">Adaptive HD/4K</span>
+              <span className="text-[11px] font-mono text-emerald-400">Click Quality to Watch</span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {(resolvedStream?.availableQualities && resolvedStream.availableQualities.length > 0
-                ? resolvedStream.availableQualities
-                : [
-                  { quality: '4K UHD', resolution: '2160p', url: '', directUrl: '' },
-                  { quality: '1080p', resolution: '1080p', url: '', directUrl: '' },
-                  { quality: '720p', resolution: '720p', url: '', directUrl: '' },
-                  { quality: '480p', resolution: '480p', url: '', directUrl: '' },
-                ]
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" data-testid="detail-quality-grid">
+              {deduplicateQualities(
+                resolvedStream?.availableQualities && resolvedStream.availableQualities.length > 0
+                  ? resolvedStream.availableQualities
+                  : [
+                    { quality: '4K UHD', resolution: '2160p', url: '', directUrl: '' },
+                    { quality: '1080p', resolution: '1080p', url: '', directUrl: '' },
+                    { quality: '720p', resolution: '720p', url: '', directUrl: '' },
+                    { quality: '480p', resolution: '480p', url: '', directUrl: '' },
+                  ]
               ).map((q) => {
-                const isSelected = selectedQuality === q.quality;
+                const isSelected =
+                  normalizeQualityLabel(selectedQuality).toLowerCase() === q.quality.toLowerCase();
                 return (
                   <button
                     key={q.quality}
                     type="button"
-                    onClick={() => setSelectedQuality(q.quality)}
+                    data-testid={`detail-quality-${q.quality.toLowerCase().replace(/[^a-z0-9]/g, '-')}`}
+                    onClick={() => {
+                      setSelectedQuality(q.quality);
+                      launchWithSelection({ quality: q.quality });
+                    }}
+                    title={`Watch immediately in ${q.quality}`}
                     className={cn(
-                      'p-2.5 rounded-xl border text-left cursor-pointer transition-all',
+                      'p-2.5 rounded-xl border text-left cursor-pointer transition-all hover:border-[#E11D48]/60',
                       isSelected
                         ? 'bg-[#181B24] border-[#E11D48] text-[#F4F1EA]'
                         : 'bg-white/[0.02] border-white/5 text-[#8E95A5] hover:text-[#F4F1EA]'
                     )}
                   >
-                    <div className="text-xs font-mono-numbers font-bold text-[#F4F1EA]">{q.quality}</div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-mono-numbers font-bold text-[#F4F1EA]">{q.quality}</span>
+                      <Play size={10} fill="currentColor" className={isSelected ? 'text-[#E11D48]' : 'text-[#8E95A5]'} />
+                    </div>
                     <div className="text-[10px] text-[#8E95A5] font-mono">{q.resolution}</div>
                   </button>
                 );
@@ -844,44 +953,40 @@ export function MediaDetailPage({
               )}
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-4">
-              {(apiSimilarMovies.length > 0
-                ? apiSimilarMovies
-                : loadingSimilar
-                  ? []
-                  : similarMovies.filter(
-                    (m) =>
-                      m.id !== activeMovie.id &&
-                      m.title.toLowerCase().trim() !== activeMovie.title.toLowerCase().trim() &&
-                      (m.mediaType || 'movie') === (activeMovie.mediaType || 'movie') &&
-                      m.genres.some((g) => activeMovie.genres.includes(g))
-                  )
-              )
-                .slice(0, 12)
-                .map((sim) => (
-                  <div
-                    key={sim.id}
-                    data-testid="similar-media-card"
-                    data-media-type={sim.mediaType || 'movie'}
-                    data-genres={(sim.genres || []).join(',')}
-                    onClick={() => onSelectSimilar(sim)}
-                    className="group relative aspect-[2/3] rounded-xl overflow-hidden bg-[#12151C] border border-white/5 hover:border-[#E11D48]/50 cursor-pointer transition-all"
-                  >
-                    <SafeImage
-                      src={sim.posterUrl}
-                      alt={sim.title}
-                      fallbackTitle={sim.title}
-                      aspectRatioClass="w-full h-full"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-transparent" />
-                    <div className="absolute bottom-2.5 inset-x-2.5">
-                      <p className="text-xs font-semibold text-[#F4F1EA] truncate">{sim.title}</p>
-                      <span className="text-[10px] font-mono-numbers text-[#F59E0B]">
-                        {sim.matchScore}% Match
-                      </span>
-                    </div>
+              {(loadingSimilar && apiSimilarMovies.length === 0
+                ? []
+                : scoreRecommendationsForTitle(
+                  activeMovie,
+                  apiSimilarMovies.length > 0 ? [...apiSimilarMovies, ...similarMovies] : similarMovies,
+                  { limit: 12, allowCrossFormat: true }
+                )
+              ).map(({ movie: sim, fitReason }) => (
+                <div
+                  key={sim.id}
+                  data-testid="similar-media-card"
+                  data-media-type={sim.mediaType || 'movie'}
+                  data-genres={(sim.genres || []).join(',')}
+                  title={fitReason}
+                  onClick={() => onSelectSimilar(sim)}
+                  className="group relative aspect-[2/3] rounded-xl overflow-hidden bg-[#12151C] border border-white/5 hover:border-[#E11D48]/50 cursor-pointer transition-all"
+                >
+                  <SafeImage
+                    src={sim.posterUrl}
+                    alt={sim.title}
+                    fallbackTitle={sim.title}
+                    aspectRatioClass="w-full h-full"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/20 to-transparent" />
+                  <div className="absolute bottom-2.5 inset-x-2.5 space-y-0.5">
+                    <p className="text-xs font-semibold text-[#F4F1EA] truncate">{sim.title}</p>
+                    <span className="block text-[10px] font-mono-numbers text-[#F59E0B]">
+                      {sim.matchScore}% Match
+                    </span>
+                    <span className="block text-[9px] text-[#8E95A5] truncate">{fitReason}</span>
                   </div>
-                ))}
+                </div>
+              ))}
             </div>
           </section>
         )}

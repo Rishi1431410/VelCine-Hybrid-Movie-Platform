@@ -28,7 +28,7 @@ export function CineLitePlayer({
   const isSeries = movie.genres.some((g) => g.toLowerCase().includes('series')) || (season > 1 || episode > 1);
 
   // Build target URL
-  const embedBase = 'https://embed.cinelite.xyz';
+  const embedBase = 'https://embed.cinelite.st';
   const targetUrl = isSeries
     ? `${embedBase}/tv/${rawId}/${season}/${episode}?color=e11d48`
     : `${embedBase}/movie/${rawId}?color=e11d48`;
@@ -37,7 +37,7 @@ export function CineLitePlayer({
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       // Validate origin if coming from CineLite
-      if (typeof event.origin === 'string' && event.origin.includes('cinelite.xyz')) {
+      if (event.origin === embedBase && event.source === iframeRef.current?.contentWindow) {
         const data = event.data;
         if (data && (data.type === 'CINELITE_PLAYBACK_PROGRESS' || data.event === 'timeupdate')) {
           const currentTime = Number(data.currentTime || data.time || 0);

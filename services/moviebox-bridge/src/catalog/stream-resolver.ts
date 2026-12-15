@@ -161,47 +161,80 @@ export function evaluateCandidateMatch(
   return { accepted, score, titleSimilarity, candYear };
 }
 
+function isConfirmedHtmlLandingTrap(rawUrl: string): boolean {
+  const url = String(rawUrl || '').trim().toLowerCase();
+  if (!url) return true;
+  const looksPlayableMedia =
+    /\.(mp4|m3u8|mpd|webm|mkv)(\?|$)/.test(url) ||
+    url.includes('/resource/') ||
+    url.includes('hakunaymatata');
+  if (looksPlayableMedia) return false;
+  return url.includes('greenmotors.club') || url.includes('?id=');
+}
+
 function sortBrowserFriendlyStreams(rawStreams: any[]): any[] {
   if (!Array.isArray(rawStreams)) return [];
-  const rankCodec = (s: any): number => {
+  // Drop confirmed HTML landing/redirect URLs (e.g. greenmotors.club/?id=...) so resolver fails over cleanly
+  const validStreams = rawStreams.filter((s) => !isConfirmedHtmlLandingTrap(s?.direct_url || s?.url || ''));
+  if (validStreams.length === 0) return [];
+  const rankCodecAndQuality = (s: any): number => {
     const codec = String(s?.codec || '').toLowerCase();
     const url = String(s?.direct_url || s?.url || '').toLowerCase();
+    const qual = String(s?.quality || s?.resolution || '').toLowerCase();
     const isHevc = codec.includes('hevc') || codec.includes('h265') || url.includes('/h265/');
     const isMpd = url.includes('.mpd');
-    if (!isHevc && !isMpd) return 0; // H.264/AVC progressive MP4/HLS (universal browser support)
-    if (!isHevc && isMpd) return 1;
-    if (isHevc && !isMpd) return 2;
-    return 3;
+    const codecRank = !isHevc && !isMpd ? 0 : !isHevc && isMpd ? 10 : isHevc && !isMpd ? 20 : 30;
+    // Prefer fast-starting 1080p/720p H.264 streams ahead of multi-10GB 2160p MP4s as initial default
+    const qRank = qual.includes('1080')
+      ? 0
+      : qual.includes('720')
+        ? 1
+        : qual.includes('2160') || qual.includes('4k')
+          ? 2
+          : qual.includes('480')
+            ? 3
+            : 4;
+    return codecRank + qRank;
   };
-  return [...rawStreams].sort((a, b) => rankCodec(a) - rankCodec(b));
+  return [...validStreams].sort((a, b) => rankCodecAndQuality(a) - rankCodecAndQuality(b));
 }
 
 function normalizeSubtitleTracks(
   rawSubs: any[]
 ): Array<{ id: string; language: string; label: string; url: string; format: string }> {
-  return (rawSubs || [])
-    .filter((s) => Boolean(s?.url))
-    .map((s, idx) => {
-      const rawUrl = String(s.url);
-      let targetUrl = rawUrl;
-      if (rawUrl.includes('url=')) {
-        try {
-          const parsed = new URL(rawUrl, 'http://127.0.0.1');
-          targetUrl = parsed.searchParams.get('url') || rawUrl;
-        } catch {
-          targetUrl = rawUrl;
-        }
+  const seen = new Set<string>();
+  const out: Array<{ id: string; language: string; label: string; url: string; format: string }> = [];
+  for (let idx = 0; idx < (rawSubs || []).length; idx++) {
+    const s = rawSubs[idx];
+    if (!s?.url) continue;
+    const rawUrl = String(s.url);
+    let targetUrl = rawUrl;
+    if (rawUrl.includes('url=')) {
+      try {
+        const parsed = new URL(rawUrl, 'http://127.0.0.1');
+        targetUrl = parsed.searchParams.get('url') || rawUrl;
+      } catch {
+        targetUrl = rawUrl;
       }
-      return {
-        id: s.id || `mb_sub_${idx}`,
-        language: s.language || s.lang || 'en',
-        label: s.label || s.language || 'English',
-        url: targetUrl.startsWith('http')
-          ? `/api/proxy/subtitle?url=${encodeURIComponent(targetUrl)}`
-          : rawUrl,
-        format: 'vtt',
-      };
+    }
+    const language = String(s.language || s.lang || 'en').trim();
+    const label = String(s.label || s.language || 'English').trim();
+    const proxiedUrl = targetUrl.startsWith('http')
+      ? `/api/proxy/subtitle?url=${encodeURIComponent(targetUrl)}`
+      : rawUrl;
+    const dedupKey = `${language.toLowerCase()}::${label.toLowerCase()}`;
+    if (seen.has(dedupKey) || seen.has(proxiedUrl)) continue;
+    seen.add(dedupKey);
+    seen.add(proxiedUrl);
+    out.push({
+      id: s.id || `mb_sub_${idx}`,
+      language,
+      label,
+      url: proxiedUrl,
+      format: 'vtt',
     });
+  }
+  return out;
 }
 
 export class TitleToStreamResolver {
@@ -517,12 +550,23 @@ export class TitleToStreamResolver {
             streamUrl: streams[0].url,
             directStreamUrl: streams[0].direct_url,
             quality: streams[0].quality || '1080p',
-            availableQualities: streams.map((s: any) => ({
-              quality: s.quality || '1080p',
-              resolution: s.resolution || s.quality || '1080p',
-              url: s.url,
-              directUrl: s.direct_url,
-            })),
+            availableQualities: Array.from(
+              streams
+                .reduce((acc: Map<string, any>, s: any) => {
+                  const label = String(s.quality || s.resolution || '1080p').trim();
+                  const key = label.toLowerCase();
+                  if (!acc.has(key)) {
+                    acc.set(key, {
+                      quality: label,
+                      resolution: s.resolution || label,
+                      url: s.url,
+                      directUrl: s.direct_url,
+                    });
+                  }
+                  return acc;
+                }, new Map<string, any>())
+                .values()
+            ),
             availableDubs: finalDubs,
             subtitles: normalizedSubs,
             alternateCandidates: topCandidates,

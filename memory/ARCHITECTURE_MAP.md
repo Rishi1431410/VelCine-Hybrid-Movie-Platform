@@ -25,14 +25,14 @@ velcine/
 │       │   │   ├── map/       # MovieMapCanvas (zero-rerender rAF GPU translate3d 3D orbit + 2D Grid toggle, 12/8 node cap, visibility pause)
 │       │   │   ├── modals/    # MovieDetailModal, UserVaultModal (real TasteMetrics summary), TasteTunerModal (persisted sliders & genre boost/exclude), KeyboardShortcutsModal
 │       │   │   ├── movies/    # MLMovieRail (carousel buttons, drag-to-scroll, ambient poster hover rim glow, TV data-tv-rail & card tabIndex/data-tv-focusable, See All ->, Quick Compare, Upcoming countdown badges)
-│       │   │   ├── navbar/    # TubelightNavbar (clean single-line IA: Home/Movies/TV/Anime/Live TV/Library + Browse dropdown + mobile bottom nav hidden on /admin*) & TvSidebarRail (Android TV left rail)
+│       │   │   ├── navbar/    # TubelightNavbar (clean single-line IA: Home/Movies/TV/Anime/Live TV/Library + Browse dropdown + VC Profile dropdown w/ Sync AI Pet toggle + mobile bottom nav hidden on /admin*) & TvSidebarRail (Android TV left rail)
 │       │   │   ├── onboarding/# WelcomeGuideTour (interactive 5-step Netflix-style spotlight tour, localStorage completed flag, safe route filter)
 │       │   │   ├── pairing/   # DevicePairingModal (QR code, 6-char code)
 │       │   │   ├── party/     # WatchPartyLobbyView (responsive min-w-0 grid/select, room code dedup, live search) & WatchPartyTheater
-│       │   │   ├── player/    # VelCinePlayer (dynamic /api/providers priority ingest, custom template registration, velcine_pref_server persistence, 8s readiness helper toast, desktop & mobile bottom sheet), ArtPlayerEngine (autoMini disabled + .art-mini scrub, HLS recovery + backup failover, isLive cleanup), InPlayerEpisodeDrawer
+│       │   │   ├── player/    # VelCinePlayer (dynamic /api/providers priority ingest, custom template registration, velcine_pref_server persistence, 20s readiness helper toast, honest audio indicator, desktop & mobile bottom sheet), ArtPlayerEngine (autoMini disabled + .art-mini scrub, 25s stall watchdog, HLS recovery + backup failover, subtitle/quality dedup, isLive cleanup), InPlayerEpisodeDrawer
 │       │   │   ├── search/    # GlobalSearchModal (Ctrl+K + View All Results -> /search)
 │       │   │   ├── subtitles/ # SubtitleEditorModal (live sync & find/replace)
-│       │   │   └── sync/      # SyncVoiceOrb (living orb states), SyncChatDrawer (floating detachable glass spring drawer, step pills, staggered cards, Map It action, inline BYOK sheet, unclipped min-h-[48px] composer), SyncToolDryRunInspector
+│       │   │   └── sync/      # SyncVoiceOrb, SyncCompanionPet (CodexPetSprite roaming w/ drag, CTA collision avoidance & Switch Pet), SyncChatDrawer (frosted-glass Welcome->Hub->Chat drawer), SyncToolDryRunInspector; CodexPetSprite.tsx (8x9 Codex Pet V2 animator)
 │       │   ├── context/       # ThemeContext (5 curated themes), BrandContext (4 brand presets + custom GIF) & AmbientColorContext (16x16 canvas poster sampler + genre fallback -> fixed-opacity ambient radial gradient wash)
 │       │   ├── tv/            # tvMode (isAndroidTv/?tv=1 detection) & TvSpatialNavProvider (10-foot D-pad spatial navigator + async focus re-anchor)
 │       │   ├── config/        # runtimeConfig (isNativeApp, isStandaloneMode, discoverCloudBridgeOrigin, testServerConnection, getServerOrigin, getApiBaseUrl, getWsBaseUrl)
@@ -40,11 +40,11 @@ velcine/
 │       │   ├── pages/         # MovieMapPage (/movie-map, /map), BlendPage (/blend), DonghuaPage (/donghua w/ Airing, Popular, Top Rated, Wuxia & 1960-2026 Classic Archive rails), LiveTvPage (/live w/ LiveFilterPopover, Anime linear pill, TV channel step listener, Favorites/Recents rails, opt-in Mini-Player, HLS/Android HTTP badges & backup failover), GenrePage, TrendingPage, CollectionsPage, ComparePage, PeoplePage, PlaylistsPage, SearchPage, DownloadPage (Standalone Mode badge + Website Bridge & OTA), auth/AuthPage, admin/{AdminLoginPage,AdminDashboardPage} (desktop left sidebar + mobile sticky header/drawer/bottom bar, 7-day SVG telemetry, Broadcast/What's New/Maintenance, Catalog CMS pin/hide, 5-slot Ads/AdMob CTR, Live Ping Monitor, OTA adoption badges), legal/{About,Dmca,Privacy,Terms,Contact,Faq}Page
 │       │   ├── hooks/         # useDragScroll, usePlaybackProgressReporter (composite season/episode reporter)
 │       │   ├── services/      # standaloneNativeEngine (zero-backend TMDB v3 + Cinemeta + keyless AniList JP/CN + iptv-org M3Us + TVmaze), catalogClient (+ getSimilarTitles, blendTitles, analytics search event logging), authClient (session JWT cookie/storage, analytics track, Auth/Profile API)
-│       │   ├── utils/         # mediaImage (poster/backdrop sanitizers, title monogram), youtubeApi (official YouTube IFrame API singleton loader), tasteProfile (persisted Taste Profile sliders, real library metrics, computePersonalizedMatchScore)
+│       │   ├── utils/         # mediaImage (poster/backdrop sanitizers), codexPets (eva-coder/boba registry loader + active pet storage), playbackPrefs (audio/quality/subtitle dedup & storage sync), youtubeApi, tasteProfile, syncMoodEngine, recommendationEngine
 │       │   ├── lib/           # cn() styling utility
 │       │   ├── styles/        # theme.css (Tailwind v4 tokens, VC splash keyframes, horizon-light contrast polish, safe area insets, .poster-card sheen & hairline, prefers-reduced-motion guard) & tv.css (isolated 10-foot Android TV typography/focus-ring styling)
 │       │   └── App.tsx        # Flagship cinema application shell w/ ErrorBoundary in main.tsx, TvSpatialNavProvider, VelCineSplashIntro, TvSidebarRail & TV Settings/Website Bridge modal, AmbientColorProvider, BackToTopButton, OTA update toast/banner
-│       └── test/              # Vitest (9 files, 71 tests incl. universal-apk-tv.test.ts, finalPolish.test.ts, native-bridge.test.ts & tasteProfile.test.ts) + e2e/{velcine,full-audit,real-quality-gate,zero-tolerance-audit,mobile-tablet-audit,tv-and-splash,a11y-audit,complete-site-crawl}.spec.ts
+│       └── test/              # Vitest (11 files, 80 tests incl. sync-pet-detail-sync.test.ts, sync-recommendations.test.ts, universal-apk-tv.test.ts, finalPolish.test.ts, native-bridge.test.ts & tasteProfile.test.ts) + e2e/{velcine,full-audit,real-quality-gate,zero-tolerance-audit,mobile-tablet-audit,tv-and-splash,a11y-audit,complete-site-crawl,player-header-bounds,sync-pet-and-detail}.spec.ts
 ├── services/
 │   ├── media-engine/          # Native Rust Axum HTTP service (:8787)
 │   │   ├── Cargo.toml         # Axum 0.8, Tower-HTTP, Tokio, moviebox_tui path dependency
@@ -68,9 +68,10 @@ velcine/
 │       │   ├── scripts/       # admin-seed.ts (`pnpm admin:seed` from VELCINE_ADMIN_EMAIL / VELCINE_ADMIN_PASSWORD)
 │       │   ├── store/         # PlatformStore (app_users, user_roles, scrypt + HMAC JWT auth, analytics_events w/ /admin exclusion, 0-result searches, 7-day SVG series & platformSplit, site_settings w/ WhatsNew, Maintenance, iptvPlaylistUrl & AdsConfig, adMetrics, cmsOverrides, content_reports, admin_audit_logs)
 │       │   ├── subtitles/     # SubtitleAggregator & SubtitleEditor (time-shifting, regex replace)
-│       │   └── server.ts      # REST API & WebSocket router (/ws/party/:roomCode, /api/health, /api/catalog/{color,donghua,highlights,similar/:type/:id}, /api/ml/blend, /api/analytics/{track,event}, /api/ads/event, /api/live/{channels,epg,epg/on-now,manifest-proxy}, /api/settings/public, /api/providers/{resolve,reorder}, /api/admin/{ads,cms,cms/pin,cms/hide,system/ping,ota/*,live/refresh}, /api/ota/*)
-│       └── test/              # Vitest & Supertest test suites (15 files, 92 tests incl. live-tv.test.ts M3U/HTTPS filter, admin-ott.test.ts, ota-service.test.ts, similarity-blend.test.ts, api-security-contract.test.ts)
+│       │   └── server.ts      # REST API & WebSocket router (/ws/party/:roomCode, /api/health, /api/catalog/{color,donghua,highlights,similar/:type/:id}, /api/ml/blend, /api/analytics/{track,event}, /api/ads/event, /api/live/{channels,epg,epg/on-now,manifest-proxy}, /api/settings/public, /api/providers/{resolve,reorder,:id/report-health}, /api/admin/{ads,cms,cms/pin,cms/hide,system/ping,ota/*,live/refresh}, /api/ota/*)
+│       └── test/              # Vitest & Supertest test suites (16 files, 95 tests incl. provider-health-failover.test.ts, live-tv.test.ts, admin-ott.test.ts, ota-service.test.ts, similarity-blend.test.ts, api-security-contract.test.ts)
 ├── scripts/
+│   ├── launcher/              # Detached background daemon (velcine-daemon.ps1), API/code diagnostics (velcine-diagnostics.ps1) & compact WPF controller (velcine-ui.ps1)
 │   ├── dev-all.mjs            # Concurrent development runner
 │   ├── generate-brand-assets.mjs # Universal Android mipmap launcher icons, obsidian splash.png & 320x180 drawable-xhdpi/tv_banner.png generator
 │   ├── check-connections.mjs  # Pre-flight service & live API connectivity audit (pnpm test:preflight)
@@ -100,7 +101,7 @@ velcine/
 │       │   ├── auth/          # AuthManager & DevicePairingManager (QR / 6-char)
 │       │   ├── downloads/     # DownloadIntegrityVerifier (SHA-256 chunk checks)
 │       │   ├── ml/            # ClientVectorDistanceCache & GroupConsensusEngine
-│       │   ├── sync/          # SyncManager, Outbox, Resolver & BroadcastSync
+│       │   ├── sync/      # SyncVoiceOrb, SyncCompanionPet (CodexPetSprite roaming w/ drag, CTA collision avoidance & Switch Pet), SyncChatDrawer (frosted-glass Welcome->Hub->Chat drawer), SyncToolDryRunInspector; CodexPetSprite.tsx (8x9 Codex Pet V2 animator)
 │       │   ├── sync-ai/       # SyncBYOKClient (Gemini/OpenAI/Groq/OpenRouter), SyncToolRegistry, OfflineIntentRouter
 │       │   ├── vault/         # SecureKeyVault (Biometric) & VaultBundleExporter
 │       │   └── types/         # Domain & DB type definitions
@@ -124,7 +125,8 @@ velcine/
 ├── memory/                    # Persistent Agent State & Lessons
 ├── .github/workflows/         # build-android-apk.yml (universal APK artifact) & ota-auto-publish.yml
 ├── .env.example               # Placeholder-only environment template (real .env is gitignored)
-├── .gitignore                 # Strict secret, cache, build, Android keystore/gradle & scratch exclusions
+├── .gitignore                 # Strict secret, cache, build, Android keystore/gradle, logs/launcher & scratch exclusions
+├── VelCine-Controller.bat     # One-click hidden-shell launcher for the compact VelCine WPF background controller
 ├── README.md                  # Portfolio-grade VelCine architecture, standalone APK CI & QA docs
 └── .agents/                   # Agent rules & workflows
 ```

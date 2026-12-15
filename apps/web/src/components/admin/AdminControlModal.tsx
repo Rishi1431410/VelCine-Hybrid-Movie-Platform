@@ -448,7 +448,7 @@ export function AdminControlModal({
                             type="text"
                             value={templateDraft.originUrl}
                             onChange={(e) => setTemplateDraft({ ...templateDraft, originUrl: e.target.value })}
-                            placeholder="Origin URL (e.g. https://embed.cinelite.xyz)"
+                            placeholder="Origin URL (e.g. https://embed.cinelite.st)"
                             className="px-3 py-2 rounded-lg bg-[#08090C] border border-white/10 text-[#F4F1EA]"
                           />
                           <input

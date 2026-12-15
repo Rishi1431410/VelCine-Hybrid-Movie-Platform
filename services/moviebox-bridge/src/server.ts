@@ -1,6 +1,7 @@
 import cors from 'cors';
 import express, { Request, Response } from 'express';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { Server as HttpServer } from 'node:http';
 import { WebSocketServer } from 'ws';
@@ -21,6 +22,7 @@ import { WatchPartyManager, LiveWatchPartyRoom } from './party/party-manager';
 import { sharedColorExtractor } from './catalog/color-helper';
 import { isSafeExternalUrl } from './proxy/ssrf-guard';
 import { OtaService } from './ota/ota-service';
+import { installCodexPetCli } from './pets/codex-pet-installer';
 
 loadWorkspaceEnv();
 
@@ -1114,6 +1116,19 @@ export function createMovieBoxBridgeApp(
     res.json({ health: record });
   });
 
+  app.post('/api/providers/:id/report-health', (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    const ok = Boolean(req.body?.ok);
+    const latencyMs = Number(req.body?.latencyMs || 0);
+    const error = typeof req.body?.error === 'string' ? req.body.error.slice(0, 200) : undefined;
+    const record = engineRegistry.reportPlaybackHealth(id, ok, latencyMs, error);
+    if (!record) {
+      res.status(404).json({ error: 'Provider not found' });
+      return;
+    }
+    res.json({ health: record });
+  });
+
   app.post('/api/providers/reorder', requireAdmin, (req: Request, res: Response) => {
     const orderedIds = Array.isArray(req.body?.orderedIds) ? (req.body.orderedIds as string[]).map(String) : [];
     if (orderedIds.length === 0) {
@@ -1868,6 +1883,79 @@ export function createMovieBoxBridgeApp(
       configured: false,
       message: 'Google OAuth is not configured locally (set SUPABASE_URL or GOOGLE_OAUTH_CLIENT_ID in .env). Please use Email & Password or Guest Mode.',
     });
+  });
+
+  app.get('/api/pets', (_req: Request, res: Response) => {
+    const publicDir = path.resolve(process.cwd(), 'apps', 'web', 'public', 'codex-pets');
+    const altPublicDir = path.resolve(process.cwd(), '..', '..', 'apps', 'web', 'public', 'codex-pets');
+    const bundledDir = fs.existsSync(publicDir) ? publicDir : altPublicDir;
+    const codexHome = process.env.CODEX_HOME ? path.resolve(process.env.CODEX_HOME) : path.join(os.homedir(), '.codex');
+    const localPetsDir = path.join(codexHome, 'pets');
+
+    const map = new Map<string, any>();
+    const scan = (baseDir: string, source: 'bundled' | 'local-cli', urlPrefix: string) => {
+      if (!fs.existsSync(baseDir)) return;
+      for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const manifestPath = path.join(baseDir, entry.name, 'pet.json');
+        if (!fs.existsSync(manifestPath)) continue;
+        try {
+          const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+          const id = String(manifest.id || entry.name).trim();
+          const sheet = path.basename(String(manifest.spritesheetPath || 'spritesheet.webp'));
+          if (!id || !fs.existsSync(path.join(baseDir, entry.name, sheet))) continue;
+          map.set(id, {
+            id,
+            displayName: String(manifest.displayName || id),
+            description: String(manifest.description || ''),
+            spritesheetPath: sheet,
+            spriteVersionNumber: Number(manifest.spriteVersionNumber || 2),
+            kind: String(manifest.kind || 'creature'),
+            baseUrl: `${urlPrefix}/${id}`,
+            source,
+          });
+        } catch {
+          // Skip invalid manifest
+        }
+      }
+    };
+
+    scan(bundledDir, 'bundled', '/codex-pets');
+    scan(localPetsDir, 'local-cli', '/api/pets');
+
+    const pets = Array.from(map.values()).sort((a, b) => {
+      if (a.id === 'eva-coder') return -1;
+      if (b.id === 'eva-coder') return 1;
+      return a.displayName.localeCompare(b.displayName);
+    });
+    res.json({ defaultPetId: pets.some((p) => p.id === 'eva-coder') ? 'eva-coder' : pets[0]?.id || 'eva-coder', pets });
+  });
+
+  app.get('/api/pets/:petId/:file', (req: Request, res: Response) => {
+    const petId = String(req.params.petId || '');
+    const file = String(req.params.file || '');
+    if (!/^[a-z0-9-]+$/i.test(petId) || !/^(pet\.json|spritesheet\.(webp|png))$/i.test(file)) {
+      res.status(400).json({ error: 'Invalid pet asset identifier' });
+      return;
+    }
+    const codexHome = process.env.CODEX_HOME ? path.resolve(process.env.CODEX_HOME) : path.join(os.homedir(), '.codex');
+    const candidateLocal = path.join(codexHome, 'pets', petId, file);
+    const candidateBundled = path.resolve(process.cwd(), 'apps', 'web', 'public', 'codex-pets', petId, file);
+    const target = fs.existsSync(candidateLocal) ? candidateLocal : fs.existsSync(candidateBundled) ? candidateBundled : null;
+    if (!target) {
+      res.status(404).json({ error: 'Pet asset not found' });
+      return;
+    }
+    res.sendFile(target);
+  });
+
+  app.post('/api/pets/install', async (req: Request, res: Response) => {
+    const result = await installCodexPetCli(req.body?.commandOrId);
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json({ ok: true, pet: result.pet, pets: result.pets });
   });
 
   return app;

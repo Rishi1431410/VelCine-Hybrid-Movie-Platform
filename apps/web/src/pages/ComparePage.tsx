@@ -19,10 +19,12 @@ import { FeaturedMovie } from '../components/hero/SpotlightHero';
 import { SafeImage } from '../components/common/SafeImage';
 import { RatingBadges } from '../components/common/RatingBadges';
 import { CatalogClient } from '../services/catalogClient';
+import { buildHistoryQuickPairs } from '../utils/recommendationEngine';
 import { cn } from '../lib/utils';
 
 interface ComparePageProps {
   initialItems?: FeaturedMovie[];
+  historyItems?: FeaturedMovie[];
   availableCatalog?: FeaturedMovie[];
   onPlayMovie: (movie: FeaturedMovie) => void;
   onSelectMovie: (movie: FeaturedMovie) => void;
@@ -61,11 +63,16 @@ function normalizeSlotTuple(initialItems: FeaturedMovie[], availableCatalog: Fea
 
 export function ComparePage({
   initialItems = [],
+  historyItems = [],
   availableCatalog = [],
   onPlayMovie,
   onSelectMovie,
   onAskSyncAI,
 }: ComparePageProps) {
+  const historyQuickPairs = useMemo(
+    () => buildHistoryQuickPairs(historyItems, availableCatalog),
+    [historyItems, availableCatalog]
+  );
   const [slots, setSlots] = useState<Array<FeaturedMovie | null>>(() =>
     normalizeSlotTuple(initialItems, availableCatalog)
   );
@@ -246,6 +253,27 @@ export function ComparePage({
           </button>
         )}
       </div>
+
+      {historyQuickPairs.length > 0 && (
+        <div data-testid="compare-history-pairs" className="space-y-2">
+          <p className="text-[11px] font-mono uppercase tracking-wider text-emerald-400">
+            Picked From Your Watch History
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {historyQuickPairs.map((pair) => (
+              <button
+                key={pair.id}
+                type="button"
+                onClick={() => setSlots([pair.pickA, pair.pickB, null])}
+                className="px-3.5 py-2 rounded-xl cinema-surface border-emerald-500/25 hover:border-emerald-400/60 text-left transition-all cursor-pointer"
+              >
+                <span className="text-xs font-semibold text-[#F4F1EA]">{pair.label}</span>
+                <span className="block text-[10px] text-[#8E95A5]">{pair.subtitle}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 3 Equal Side-by-Side Comparison Slots */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

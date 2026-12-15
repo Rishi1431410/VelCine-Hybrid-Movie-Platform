@@ -172,6 +172,21 @@ function getStandaloneTmdbKey(): string {
   }
 }
 
+const STANDALONE_TMDB_GENRES: Record<number, string> = {
+  28: 'Action',
+  12: 'Adventure',
+  16: 'Animation',
+  35: 'Comedy',
+  80: 'Crime',
+  18: 'Drama',
+  14: 'Fantasy',
+  27: 'Horror',
+  9648: 'Mystery',
+  10749: 'Romance',
+  878: 'Sci-Fi',
+  53: 'Thriller',
+};
+
 function mapTmdbRaw(raw: any, forceType?: 'movie' | 'tv'): FeaturedMovie | null {
   const posterPath = raw?.poster_path;
   if (!raw?.id || !posterPath) return null;
@@ -180,6 +195,9 @@ function mapTmdbRaw(raw: any, forceType?: 'movie' | 'tv'): FeaturedMovie | null 
   const dateStr = raw.release_date || raw.first_air_date || '2024-01-01';
   const year = parseInt(String(dateStr).slice(0, 4), 10) || 2024;
   const rating = typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 7.6;
+  const mappedGenres = Array.isArray(raw.genre_ids)
+    ? raw.genre_ids.map((id: number) => STANDALONE_TMDB_GENRES[id]).filter(Boolean)
+    : [];
 
   return {
     id: `tmdb_${raw.id}`,
@@ -195,7 +213,7 @@ function mapTmdbRaw(raw: any, forceType?: 'movie' | 'tv'): FeaturedMovie | null 
     rating,
     releaseYear: year,
     runtimeMins: mediaType === 'tv' ? 45 : 120,
-    genres: ['Cinema'],
+    genres: mappedGenres.length > 0 ? mappedGenres : ['Cinema'],
     quality: year >= 2020 ? '4K UHD' : '1080p',
     maxQuality: year >= 2020 ? '4K UHD' : '1080p',
     mediaType,
@@ -407,9 +425,26 @@ export class StandaloneNativeEngine {
   }
 
   static async getStandaloneHomeRails(): Promise<CatalogHomeRails> {
-    const [tmdbTrending, tmdbTop, cinemetaMovies, cinemetaTv, animeJp, donghuaCn] = await Promise.all([
+    const [
+      tmdbTrending,
+      tmdbTop,
+      tmdbTvTrending,
+      tmdbPanIndia,
+      tmdbBollywood,
+      tmdbSouth,
+      tmdbKdrama,
+      cinemetaMovies,
+      cinemetaTv,
+      animeJp,
+      donghuaCn,
+    ] = await Promise.all([
       this.fetchTmdbList('/trending/movie/week', {}, 'movie'),
       this.fetchTmdbList('/movie/top_rated', {}, 'movie'),
+      this.fetchTmdbList('/trending/tv/week', {}, 'tv'),
+      this.fetchTmdbList('/discover/movie', { with_origin_country: 'IN', sort_by: 'popularity.desc' }, 'movie'),
+      this.fetchTmdbList('/discover/movie', { with_original_language: 'hi', sort_by: 'popularity.desc' }, 'movie'),
+      this.fetchTmdbList('/discover/movie', { with_original_language: 'ta|te|ml|kn', sort_by: 'popularity.desc' }, 'movie'),
+      this.fetchTmdbList('/discover/tv', { with_origin_country: 'KR', sort_by: 'popularity.desc' }, 'tv'),
       this.fetchCinemetaDirect('movie'),
       this.fetchCinemetaDirect('series'),
       this.fetchAniListDirect({ countryOfOrigin: 'JP', sort: ['TRENDING_DESC'], perPage: 20 }),
@@ -417,7 +452,8 @@ export class StandaloneNativeEngine {
     ]);
 
     const moviesPool = tmdbTrending.length > 0 ? tmdbTrending : cinemetaMovies.length > 0 ? cinemetaMovies : STANDALONE_SEED_TITLES;
-    const tvPool = cinemetaTv.length > 0 ? cinemetaTv : STANDALONE_SEED_TITLES.slice(0, 2);
+    const tvPool = tmdbTvTrending.length > 0 ? tmdbTvTrending : cinemetaTv.length > 0 ? cinemetaTv : STANDALONE_SEED_TITLES.slice(0, 2);
+    const genrePool = [...moviesPool, ...tmdbTop, ...tmdbPanIndia];
 
     return {
       heroSpotlight: moviesPool.slice(0, 5),
@@ -425,19 +461,19 @@ export class StandaloneNativeEngine {
       trending: moviesPool.slice(0, 14),
       top10: (tmdbTop.length > 0 ? tmdbTop : moviesPool).slice(0, 10).map((m, i) => ({ ...m, rank: i + 1 })),
       hollywood: moviesPool.slice(0, 14),
-      panIndia: [],
-      bollywood: [],
-      southIndian: [],
+      panIndia: tmdbPanIndia.slice(0, 14),
+      bollywood: tmdbBollywood.slice(0, 14),
+      southIndian: tmdbSouth.slice(0, 14),
       anime: animeJp,
       donghua: donghuaCn,
-      kdrama: tvPool.slice(0, 14),
+      kdrama: (tmdbKdrama.length > 0 ? tmdbKdrama : tvPool).slice(0, 14),
       genres: {
-        action: moviesPool.filter((m) => m.genres.some((g) => g.toLowerCase().includes('action'))).slice(0, 12),
-        scifi: moviesPool.filter((m) => m.genres.some((g) => g.toLowerCase().includes('sci'))).slice(0, 12),
-        thriller: moviesPool.filter((m) => m.genres.some((g) => g.toLowerCase().includes('thrill'))).slice(0, 12),
-        horror: moviesPool.filter((m) => m.genres.some((g) => g.toLowerCase().includes('horror'))).slice(0, 12),
-        comedy: moviesPool.filter((m) => m.genres.some((g) => g.toLowerCase().includes('comedy'))).slice(0, 12),
-        drama: moviesPool.filter((m) => m.genres.some((g) => g.toLowerCase().includes('drama'))).slice(0, 12),
+        action: genrePool.filter((m) => m.genres.some((g) => g.toLowerCase().includes('action'))).slice(0, 12),
+        scifi: genrePool.filter((m) => m.genres.some((g) => g.toLowerCase().includes('sci'))).slice(0, 12),
+        thriller: genrePool.filter((m) => m.genres.some((g) => g.toLowerCase().includes('thrill'))).slice(0, 12),
+        horror: genrePool.filter((m) => m.genres.some((g) => g.toLowerCase().includes('horror'))).slice(0, 12),
+        comedy: genrePool.filter((m) => m.genres.some((g) => g.toLowerCase().includes('comedy'))).slice(0, 12),
+        drama: genrePool.filter((m) => m.genres.some((g) => g.toLowerCase().includes('drama'))).slice(0, 12),
       },
     };
   }
@@ -590,6 +626,31 @@ export class StandaloneNativeEngine {
       }
     }
     return [];
+  }
+
+  static async resolveStandaloneTmdbId(
+    title: string,
+    mediaType: 'movie' | 'tv',
+    imdbId?: string
+  ): Promise<string | null> {
+    const key = getStandaloneTmdbKey();
+    if (!key) return null;
+    if (imdbId && /^tt\d+$/i.test(imdbId.trim())) {
+      const found = await externalRequestJson<{ movie_results?: any[]; tv_results?: any[] }>(
+        `${TMDB_API_BASE}/find/${encodeURIComponent(imdbId.trim())}?api_key=${key}&external_source=imdb_id`
+      );
+      const list = mediaType === 'tv' ? found?.tv_results : found?.movie_results;
+      const hit = Array.isArray(list) && list[0]?.id ? String(list[0].id) : null;
+      if (hit) return hit;
+    }
+    if (title.trim()) {
+      const searched = await externalRequestJson<{ results?: any[] }>(
+        `${TMDB_API_BASE}/search/${mediaType}?api_key=${key}&query=${encodeURIComponent(title.trim())}`
+      );
+      const hit = Array.isArray(searched?.results) && searched.results[0]?.id ? String(searched.results[0].id) : null;
+      if (hit) return hit;
+    }
+    return null;
   }
 
   static async fetchStandaloneTvMazeSchedule(): Promise<Array<{ channelId: string; title: string; description: string; startIso: string; stopIso: string }>> {

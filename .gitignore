@@ -38,6 +38,7 @@ playwright-report/
 test-results/
 apps/web/playwright-report/
 apps/web/test-results/
+logs/launcher/
 *.log
 
 # Android Gradle & Native Build Cache

@@ -881,7 +881,7 @@ export function WatchPartyTheater({
       {/* Left / Main Cinema Stage */}
       <div className="relative flex-1 flex flex-col bg-[#050608] min-h-0">
         {/* Clean Distraction-Free Top Bar */}
-        <div className="relative z-30 flex items-center justify-between gap-2 px-3 sm:px-5 py-2.5 bg-[#0D0F14] border-b border-white/10 shrink-0">
+        <div className="relative z-30 flex items-center justify-between gap-2 px-3 sm:px-5 py-2.5 bg-[#0D0F14] border-b border-white/10 shrink-0 overflow-x-hidden">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"

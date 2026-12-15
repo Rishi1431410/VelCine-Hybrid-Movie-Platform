@@ -1,8 +1,26 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+function resolveBridgeTarget(): string {
+  if (process.env.BRIDGE_PORT) {
+    return `http://127.0.0.1:${process.env.BRIDGE_PORT}`;
+  }
+  const portFile = path.resolve(__dirname, '..', '..', '.cache', 'bridge-port');
+  if (fs.existsSync(portFile)) {
+    const raw = fs.readFileSync(portFile, 'utf8').trim();
+    if (/^\d+$/.test(raw)) return `http://127.0.0.1:${raw}`;
+  }
+  return 'http://127.0.0.1:8080';
+}
+
+const BRIDGE_HTTP = resolveBridgeTarget();
+const BRIDGE_WS = BRIDGE_HTTP.replace(/^http/, 'ws');
+
 export default defineConfig({
+  envDir: path.resolve(__dirname, '../..'),
   plugins: [react(), tailwindcss()],
   optimizeDeps: {
     include: ['artplayer', 'hls.js', 'shaka-player', 'motion/react', 'lucide-react', 'zod'],
@@ -18,68 +36,72 @@ export default defineConfig({
         rewrite: (path) => (path === '/api/engine/health' ? '/health' : path),
       },
       '/api/search': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/health': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/catalog': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/providers': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
+        changeOrigin: true,
+      },
+      '/api/pets': {
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/parties': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/ws/party': {
-        target: 'ws://127.0.0.1:8080',
+        target: BRIDGE_WS,
         ws: true,
         changeOrigin: true,
       },
       '/api/proxy': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/admin': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/auth': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/reports': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/analytics': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/ads': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/ota': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/settings': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/live': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
       '/api/ml': {
-        target: 'http://127.0.0.1:8080',
+        target: BRIDGE_HTTP,
         changeOrigin: true,
       },
     },

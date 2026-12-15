@@ -764,9 +764,16 @@ export class CatalogClient {
     collections: CollectionSummary[];
   }> {
     if (!query.trim()) return { items: [], people: [], collections: [] };
+    if (isStandaloneMode()) {
+      const items = await StandaloneNativeEngine.searchStandaloneCatalog(query.trim());
+      return { items, people: [], collections: [] };
+    }
     try {
-      const resp = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
-      if (!resp.ok) return { items: [], people: [], collections: [] };
+      const resp = await fetch(getApiBaseUrl(`/api/search?q=${encodeURIComponent(query)}`));
+      if (!resp.ok) {
+        const items = await StandaloneNativeEngine.searchStandaloneCatalog(query.trim());
+        return { items, people: [], collections: [] };
+      }
       const data = await resp.json();
       return {
         items: (data.results || []).map(transformRawItemToFeaturedMovie),
@@ -774,7 +781,8 @@ export class CatalogClient {
         collections: data.collections || [],
       };
     } catch {
-      return { items: [], people: [], collections: [] };
+      const items = await StandaloneNativeEngine.searchStandaloneCatalog(query.trim());
+      return { items, people: [], collections: [] };
     }
   }
 
@@ -811,17 +819,25 @@ export class CatalogClient {
     mediaType?: 'all' | 'movie' | 'tv' | 'anime';
     page?: number;
   }): Promise<FeaturedMovie[]> {
+    if (isStandaloneMode()) {
+      const rails = await StandaloneNativeEngine.getStandaloneHomeRails();
+      return params.mediaType === 'anime' ? rails.anime : rails.trending;
+    }
     try {
       const qs = new URLSearchParams();
       if (params.window) qs.set('window', params.window);
       if (params.mediaType) qs.set('mediaType', params.mediaType);
       if (params.page) qs.set('page', String(params.page));
-      const resp = await fetch(`/api/catalog/trending?${qs.toString()}`);
-      if (!resp.ok) return [];
+      const resp = await fetch(getApiBaseUrl(`/api/catalog/trending?${qs.toString()}`));
+      if (!resp.ok) {
+        const rails = await StandaloneNativeEngine.getStandaloneHomeRails();
+        return params.mediaType === 'anime' ? rails.anime : rails.trending;
+      }
       const data = await resp.json();
       return (data.items || []).map(transformRawItemToFeaturedMovie);
     } catch {
-      return [];
+      const rails = await StandaloneNativeEngine.getStandaloneHomeRails();
+      return params.mediaType === 'anime' ? rails.anime : rails.trending;
     }
   }
 

@@ -10,11 +10,23 @@ import { EpisodeItem } from './components/player/InPlayerEpisodeDrawer';
 import { SubtitleEditorModal } from './components/subtitles/SubtitleEditorModal';
 import { WatchPartyTheater } from './components/party/WatchPartyTheater';
 import { DevicePairingModal } from './components/pairing/DevicePairingModal';
-import { SyncChatDrawer } from './components/sync/SyncChatDrawer';
+import { SyncChatDrawer, SyncAssistantView } from './components/sync/SyncChatDrawer';
+import {
+  SyncCompanionPet,
+  loadSyncPetEnabled,
+  saveSyncPetEnabled,
+} from './components/sync/SyncCompanionPet';
+import {
+  loadActiveCodexPetId,
+  loadCodexPetSize,
+  saveActiveCodexPetId,
+  saveCodexPetSize,
+} from './utils/codexPets';
 import { ExploreCatalogView } from './components/explore/ExploreCatalogView';
 import { WatchPartyLobbyView } from './components/party/WatchPartyLobbyView';
 import { PersonalLibraryView } from './components/library/PersonalLibraryView';
-import { MediaDetailPage } from './components/details/MediaDetailPage';
+import { MediaDetailPage, PlaybackLaunchOptions } from './components/details/MediaDetailPage';
+import { savePlaybackPrefs } from './utils/playbackPrefs';
 import { GenrePage, MOVIE_GENRES, TV_GENRES } from './pages/GenrePage';
 import { TrendingPage } from './pages/TrendingPage';
 import { CollectionsPage } from './pages/CollectionsPage';
@@ -340,6 +352,9 @@ interface PlayingSession {
   season: number;
   episode: number;
   episodes?: EpisodeItem[];
+  preferredAudio?: string;
+  preferredQuality?: string;
+  preferredDubId?: string;
 }
 
 export default function App() {
@@ -363,6 +378,8 @@ export default function App() {
   const [compareItems, setCompareItems] = useState<FeaturedMovie[]>([]);
   const [movieMapFocusMovie, setMovieMapFocusMovie] = useState<FeaturedMovie | null>(null);
   const [blendInitialPick, setBlendInitialPick] = useState<FeaturedMovie | null>(null);
+  const [blendSecondPick, setBlendSecondPick] = useState<FeaturedMovie | null>(null);
+  const [blendAutoRun, setBlendAutoRun] = useState<boolean>(false);
 
   // Live Catalog & Store State
   const [catalogRails, setCatalogRails] = useState<CatalogHomeRails | null>(null);
@@ -383,6 +400,11 @@ export default function App() {
   const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
   const [isPairingOpen, setIsPairingOpen] = useState<boolean>(false);
   const [isSyncOpen, setIsSyncOpen] = useState<boolean>(false);
+  const [syncInitialView, setSyncInitialView] = useState<SyncAssistantView | undefined>(undefined);
+  const [syncInitialPrompt, setSyncInitialPrompt] = useState<string | null>(null);
+  const [isSyncPetEnabled, setIsSyncPetEnabled] = useState<boolean>(() => loadSyncPetEnabled());
+  const [activeCodexPetId, setActiveCodexPetId] = useState<string>(() => loadActiveCodexPetId());
+  const [codexPetSizePx, setCodexPetSizePx] = useState<number>(() => loadCodexPetSize());
   const [isSubtitleEditorOpen, setIsSubtitleEditorOpen] = useState<boolean>(false);
   const [isVaultOpen, setIsVaultOpen] = useState<boolean>(false);
   const [isTasteTunerOpen, setIsTasteTunerOpen] = useState<boolean>(false);
@@ -1032,10 +1054,20 @@ export default function App() {
 
   const handleQuickCompare = (movie: FeaturedMovie) => {
     setActiveDetailMovie(null);
+    setIsSyncOpen(false);
     setCompareItems((prev) => {
       const filtered = prev.filter((p) => p.id !== movie.id);
       return [movie, ...filtered].slice(0, 3);
     });
+    setActiveTab('compare');
+    updateRoutePath('/compare');
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleAutoCompare = (pickA: FeaturedMovie, pickB: FeaturedMovie | null) => {
+    setActiveDetailMovie(null);
+    setIsSyncOpen(false);
+    setCompareItems(pickB ? [pickA, pickB] : [pickA]);
     setActiveTab('compare');
     updateRoutePath('/compare');
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1052,7 +1084,21 @@ export default function App() {
 
   const handleOpenBlend = (movie: FeaturedMovie) => {
     setActiveDetailMovie(null);
+    setIsSyncOpen(false);
     setBlendInitialPick(movie);
+    setBlendSecondPick(null);
+    setBlendAutoRun(false);
+    setActiveTab('blend');
+    updateRoutePath('/blend');
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleAutoBlend = (pickA: FeaturedMovie, pickB: FeaturedMovie | null) => {
+    setActiveDetailMovie(null);
+    setIsSyncOpen(false);
+    setBlendInitialPick(pickA);
+    setBlendSecondPick(pickB);
+    setBlendAutoRun(Boolean(pickB));
     setActiveTab('blend');
     updateRoutePath('/blend');
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1199,8 +1245,15 @@ export default function App() {
     sourceUrl?: string,
     season = 1,
     episode = 1,
-    episodes?: EpisodeItem[]
+    episodes?: EpisodeItem[],
+    options?: PlaybackLaunchOptions
   ) => {
+    if (options?.preferredAudio || options?.preferredQuality) {
+      savePlaybackPrefs({
+        audio: options.preferredAudio,
+        quality: options.preferredQuality,
+      });
+    }
     const routeSegment = movie.mediaType === 'anime' ? 'anime' : movie.mediaType === 'tv' || movie.mediaType === 'series' ? 'tv' : 'movie';
     try {
       sessionStorage.setItem(`velcine_watch_${movie.id}`, JSON.stringify(movie));
@@ -1226,6 +1279,9 @@ export default function App() {
       season,
       episode,
       episodes,
+      preferredAudio: options?.preferredAudio,
+      preferredQuality: options?.preferredQuality,
+      preferredDubId: options?.preferredDubId,
     });
   };
 
@@ -1317,6 +1373,24 @@ export default function App() {
                 onOpenShortcuts={() => setIsShortcutsOpen(true)}
                 currentUser={currentUser}
                 onLogout={handleLogout}
+                syncPetEnabled={isSyncPetEnabled}
+                onToggleSyncPet={() => {
+                  setIsSyncPetEnabled((prev) => {
+                    const next = !prev;
+                    saveSyncPetEnabled(next);
+                    return next;
+                  });
+                }}
+                activeCodexPetId={activeCodexPetId}
+                onSelectCodexPet={(petId) => {
+                  setActiveCodexPetId(petId);
+                  saveActiveCodexPetId(petId);
+                }}
+                codexPetSizePx={codexPetSizePx}
+                onChangeCodexPetSize={(px) => {
+                  const clamped = saveCodexPetSize(px);
+                  setCodexPetSizePx(clamped);
+                }}
               />
             )}
 
@@ -1419,6 +1493,8 @@ export default function App() {
                       onOpenCollection={handleOpenCollection}
                       onSelectGenre={handleOpenGenre}
                       onQuickCompare={handleQuickCompare}
+                      onAutoCompare={handleAutoCompare}
+                      onAutoBlend={handleAutoBlend}
                       onOpenMovieMap={handleOpenMovieMap}
                     />
                   ) : (
@@ -2119,6 +2195,9 @@ export default function App() {
                       {activeTab === 'blend' && (
                         <BlendPage
                           initialFirstPick={blendInitialPick}
+                          initialSecondPick={blendSecondPick}
+                          autoRunOnMount={blendAutoRun}
+                          historyItems={Object.values(watchlistSnapshots)}
                           availableCatalog={allMovies}
                           onPlayMovie={handlePlayMovie}
                           onSelectMovie={handleOpenDetail}
@@ -2162,6 +2241,7 @@ export default function App() {
                       {activeTab === 'compare' && (
                         <ComparePage
                           initialItems={compareItems}
+                          historyItems={Object.values(watchlistSnapshots)}
                           availableCatalog={allMovies}
                           onPlayMovie={handlePlayMovie}
                           onSelectMovie={handleOpenDetail}
@@ -2276,13 +2356,16 @@ export default function App() {
                       season={playingSession.season}
                       episode={playingSession.episode}
                       seriesEpisodes={playingSession.episodes}
-                      defaultQuality={siteSettings.defaultQuality}
-                      defaultAudioLanguage={siteSettings.defaultAudioLanguage}
+                      similarMovies={allMovies.filter((m) => m.id !== playingSession.movie.id)}
+                      defaultQuality={playingSession.preferredQuality || siteSettings.defaultQuality}
+                      defaultAudioLanguage={playingSession.preferredAudio || siteSettings.defaultAudioLanguage}
+                      initialDubId={playingSession.preferredDubId}
                       localStore={localStore}
                       onClose={() => {
                         setPlayingSession(null);
                         updateRoutePath(activeDetailMovie ? `/movie/${encodeURIComponent(activeDetailMovie.id)}` : '/');
                       }}
+                      onSelectRecommendation={(rec) => handlePlayMovie(rec)}
                       onStartWatchParty={(m) => {
                         setPlayingSession(null);
                         handleHostWatchParty(m);
@@ -2374,8 +2457,23 @@ export default function App() {
 
                   <SyncChatDrawer
                     isOpen={isSyncOpen}
-                    onClose={() => setIsSyncOpen(false)}
+                    onClose={() => {
+                      setIsSyncOpen(false);
+                      setSyncInitialView(undefined);
+                    }}
                     hasByokKey={hasByokKey}
+                    activeContextTitle={(playingSession?.movie || activeDetailMovie)?.title}
+                    activeContextMediaType={
+                      (playingSession?.movie || activeDetailMovie)?.mediaSubtype === 'donghua' ||
+                      (playingSession?.movie || activeDetailMovie)?.originCountry === 'CN'
+                        ? 'donghua'
+                        : (playingSession?.movie || activeDetailMovie)?.mediaType
+                    }
+                    activeRouteLabel={activeDetailMovie ? 'Media Detail' : activeTab}
+                    activePetId={activeCodexPetId}
+                    initialView={syncInitialView}
+                    initialPrompt={syncInitialPrompt}
+                    onConsumeInitialPrompt={() => setSyncInitialPrompt(null)}
                     onOpenVault={() => setIsVaultOpen(true)}
                     onSaveByokKey={async (provider, key) => {
                       setHasByokKey(true);
@@ -2385,6 +2483,8 @@ export default function App() {
                       addToast('BYOK Key Saved', `${provider.toUpperCase()} key encrypted locally`, 'success');
                     }}
                     availableCatalog={allMovies}
+                    watchHistoryIds={Object.keys(watchlistSnapshots)}
+                    watchlistIds={watchlistIds}
                     onPlayMovie={(m) => {
                       setIsSyncOpen(false);
                       handlePlayMovie(m);
@@ -2395,6 +2495,8 @@ export default function App() {
                       handleHostWatchParty(m);
                     }}
                     onMapMovie={handleOpenMovieMap}
+                    onBlendMovie={handleOpenBlend}
+                    onCompareMovie={handleQuickCompare}
                   />
 
                   <SubtitleEditorModal
@@ -2439,6 +2541,61 @@ export default function App() {
                   <ToastNotifications
                     toasts={toasts}
                     onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+                  />
+
+                  <SyncCompanionPet
+                    enabled={isSyncPetEnabled}
+                    activePetId={activeCodexPetId}
+                    petSizePx={codexPetSizePx}
+                    onChangePet={(petId) => {
+                      setActiveCodexPetId(petId);
+                      saveActiveCodexPetId(petId);
+                    }}
+                    isPlayerActive={Boolean(playingSession)}
+                    isSyncOpen={isSyncOpen}
+                    isModalOpen={Boolean(
+                      activeWatchPartyMovie ||
+                        isVaultOpen ||
+                        isTasteTunerOpen ||
+                        isShortcutsOpen ||
+                        isPairingOpen ||
+                        isSearchOpen ||
+                        isSubtitleEditorOpen ||
+                        isTvSettingsOpen
+                    )}
+                    activeMovieTitle={activeDetailMovie?.title}
+                    activeMediaType={
+                      activeDetailMovie?.mediaSubtype === 'donghua' ||
+                      activeDetailMovie?.originCountry === 'CN'
+                        ? 'donghua'
+                        : activeDetailMovie?.mediaType === 'tv' || activeDetailMovie?.mediaType === 'series'
+                          ? 'tv'
+                          : activeDetailMovie?.mediaType === 'anime'
+                            ? 'anime'
+                            : activeDetailMovie
+                              ? 'movie'
+                              : undefined
+                    }
+                    activeRouteLabel={activeDetailMovie ? 'Title Details' : activeTab}
+                    onReviewCurrent={(prompt) => {
+                      setSyncInitialView('chat');
+                      setSyncInitialPrompt(prompt);
+                      setIsSyncOpen(true);
+                    }}
+                    onVoiceAsk={() => {
+                      setSyncInitialView('hub');
+                      setSyncInitialPrompt(null);
+                      setIsSyncOpen(true);
+                    }}
+                    onOpenFullSync={() => {
+                      setSyncInitialView(undefined);
+                      setSyncInitialPrompt(null);
+                      setIsSyncOpen(true);
+                    }}
+                    onHidePet={() => {
+                      setIsSyncPetEnabled(false);
+                      saveSyncPetEnabled(false);
+                    }}
                   />
 
                   <BackToTopButton hidden={Boolean(playingSession || activeWatchPartyMovie)} />

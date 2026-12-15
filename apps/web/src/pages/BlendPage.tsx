@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BookmarkPlus,
   Compass,
@@ -16,10 +16,14 @@ import { SafeImage } from '../components/common/SafeImage';
 import { BlendFusionOverlay } from '../components/blend/BlendFusionOverlay';
 import { CatalogClient } from '../services/catalogClient';
 import { useAmbientPosterColor } from '../context/AmbientColorContext';
+import { buildHistoryQuickPairs } from '../utils/recommendationEngine';
 import { cn } from '../lib/utils';
 
 interface BlendPageProps {
   initialFirstPick?: FeaturedMovie | null;
+  initialSecondPick?: FeaturedMovie | null;
+  autoRunOnMount?: boolean;
+  historyItems?: FeaturedMovie[];
   availableCatalog: FeaturedMovie[];
   onPlayMovie: (movie: FeaturedMovie) => void;
   onSelectMovie: (movie: FeaturedMovie) => void;
@@ -57,6 +61,9 @@ const PRESET_PAIRS = [
 
 export function BlendPage({
   initialFirstPick,
+  initialSecondPick,
+  autoRunOnMount = false,
+  historyItems = [],
   availableCatalog,
   onPlayMovie,
   onSelectMovie,
@@ -65,7 +72,7 @@ export function BlendPage({
   onOpenMovieMap,
 }: BlendPageProps) {
   const [pickA, setPickA] = useState<FeaturedMovie | null>(initialFirstPick || availableCatalog[0] || null);
-  const [pickB, setPickB] = useState<FeaturedMovie | null>(availableCatalog[1] || null);
+  const [pickB, setPickB] = useState<FeaturedMovie | null>(initialSecondPick || availableCatalog[1] || null);
   const [queryA, setQueryA] = useState('');
   const [queryB, setQueryB] = useState('');
   const [resultsA, setResultsA] = useState<FeaturedMovie[]>([]);
@@ -80,9 +87,19 @@ export function BlendPage({
   const [isBlendApiDone, setIsBlendApiDone] = useState(true);
   const { setHoverPosterAccent, clearHoverAccent } = useAmbientPosterColor();
 
+  const historyQuickPairs = useMemo(
+    () => buildHistoryQuickPairs(historyItems, availableCatalog),
+    [historyItems, availableCatalog]
+  );
+
   useEffect(() => {
     if (initialFirstPick) setPickA(initialFirstPick);
-  }, [initialFirstPick]);
+    if (initialSecondPick) setPickB(initialSecondPick);
+    if (autoRunOnMount && initialFirstPick && initialSecondPick) {
+      void runBlend(initialFirstPick, initialSecondPick, mediaFilter);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFirstPick?.id, initialSecondPick?.id, autoRunOnMount]);
 
   useEffect(() => {
     if (!queryA.trim()) {
@@ -438,6 +455,36 @@ export function BlendPage({
           {isBlending ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
           <span>{isBlending ? 'Blending Taste Profiles...' : 'Blend Them'}</span>
         </button>
+
+        {historyQuickPairs.length > 0 && (
+          <div data-testid="blend-history-pairs" className="w-full space-y-2">
+            <p className="text-[11px] font-mono uppercase tracking-wider text-emerald-400">
+              Picked From Your Watch History
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {historyQuickPairs.map((pair) => (
+                <button
+                  key={pair.id}
+                  type="button"
+                  onClick={() => {
+                    setPickA(pair.pickA);
+                    setPickB(pair.pickB);
+                    void runBlend(pair.pickA, pair.pickB, mediaFilter);
+                  }}
+                  className="p-4 rounded-2xl cinema-surface border-emerald-500/25 hover:border-emerald-400/60 text-left transition-all cursor-pointer group"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-xs font-semibold text-[#F4F1EA] group-hover:text-emerald-300 truncate">
+                      {pair.label}
+                    </span>
+                    <span className="text-[10px] font-mono text-emerald-400 shrink-0">Blend History</span>
+                  </div>
+                  <p className="text-[11px] text-[#8E95A5] truncate">{pair.subtitle}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="w-full grid grid-cols-1 md:grid-cols-3 gap-3">
           {PRESET_PAIRS.map((preset) => (

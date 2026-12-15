@@ -27,6 +27,7 @@ import {
   Palette,
   RotateCcw,
   Check,
+  Bot,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { hapticLight } from '../../native/haptics';
@@ -34,6 +35,16 @@ import { useTheme } from '../../context/ThemeContext';
 import { useBrandLogo } from '../../context/BrandContext';
 import { VelCineBrandMark } from '../brand/VelCineLogo';
 import { replayWelcomeTour } from '../onboarding/WelcomeGuideTour';
+import {
+  CodexPetManifest,
+  DEFAULT_CODEX_PET_ID,
+  DEFAULT_CODEX_PET_SIZE,
+  FALLBACK_CODEX_PETS,
+  MAX_CODEX_PET_SIZE,
+  MIN_CODEX_PET_SIZE,
+  fetchCodexPetsRegistry,
+  installCodexPetFromCli,
+} from '../../utils/codexPets';
 
 export type NavTabId =
   | 'home'
@@ -88,6 +99,12 @@ interface TubelightNavbarProps {
   currentUser?: { id: string; email: string; username: string; role: string } | null;
   onLogout?: () => void;
   isAdmin?: boolean;
+  syncPetEnabled?: boolean;
+  onToggleSyncPet?: () => void;
+  activeCodexPetId?: string;
+  onSelectCodexPet?: (petId: string) => void;
+  codexPetSizePx?: number;
+  onChangeCodexPetSize?: (sizePx: number) => void;
 }
 
 export function TubelightNavbar({
@@ -100,12 +117,35 @@ export function TubelightNavbar({
   onOpenShortcuts,
   currentUser = null,
   onLogout,
+  syncPetEnabled = false,
+  onToggleSyncPet,
+  activeCodexPetId = DEFAULT_CODEX_PET_ID,
+  onSelectCodexPet,
+  codexPetSizePx = DEFAULT_CODEX_PET_SIZE,
+  onChangeCodexPetSize,
 }: TubelightNavbarProps) {
   const [isVisible, setIsVisible] = useState(true);
   const [isScrolled, setIsScrolled] = useState(false);
   const lastScrollYRef = useRef(0);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isBrowseMenuOpen, setIsBrowseMenuOpen] = useState(false);
+  const [codexPets, setCodexPets] = useState<CodexPetManifest[]>(FALLBACK_CODEX_PETS);
+  const [cliPetInput, setCliPetInput] = useState('');
+  const [cliPetStatus, setCliPetStatus] = useState<{ kind: 'idle' | 'loading' | 'ok' | 'err'; text: string }>({
+    kind: 'idle',
+    text: '',
+  });
+
+  useEffect(() => {
+    if (!isProfileMenuOpen) return;
+    let active = true;
+    void fetchCodexPetsRegistry().then((list) => {
+      if (active && list.length > 0) setCodexPets(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isProfileMenuOpen]);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const browseMenuRef = useRef<HTMLDivElement>(null);
   const { theme, setTheme, availableThemes } = useTheme();
@@ -408,7 +448,7 @@ export function TubelightNavbar({
           <div
             ref={profileMenuRef}
             data-testid="profile-dropdown-menu"
-            className="fixed top-16 right-3 sm:right-6 lg:right-8 w-64 max-w-[calc(100vw-24px)] max-h-[80vh] overflow-y-auto rounded-2xl bg-[#0D0F14]/95 backdrop-blur-2xl border border-white/10 shadow-2xl p-2 z-50 flex flex-col gap-1 text-xs select-none"
+            className="fixed top-16 right-3 sm:right-6 lg:right-8 w-72 max-w-[calc(100vw-24px)] max-h-[82vh] overflow-y-auto rounded-2xl bg-[#0D0F14]/95 backdrop-blur-2xl border border-white/10 shadow-2xl p-2 z-50 flex flex-col gap-1 text-xs select-none"
           >
             <div className="px-3 py-2 border-b border-white/10">
               <p className="font-semibold text-[#F4F1EA] truncate">
@@ -553,6 +593,163 @@ export function TubelightNavbar({
                 })}
               </div>
             </div>
+
+            {/* Sync AI Roaming Companion Pet Toggle, Size Slider & CLI Installer */}
+            {onToggleSyncPet && (
+              <div className="border-t border-white/5 pt-1.5 pb-1 space-y-2">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={syncPetEnabled}
+                  data-testid="navbar-sync-pet-toggle"
+                  onClick={() => {
+                    hapticLight();
+                    onToggleSyncPet();
+                  }}
+                  className="w-full min-h-[38px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[#8E95A5] hover:text-[#F4F1EA] hover:bg-white/10 transition-colors cursor-pointer text-left"
+                >
+                  <span className="flex items-center gap-2">
+                    <Bot size={14} className={syncPetEnabled ? 'text-violet-400' : 'text-[#8E95A5]'} />
+                    <span>Sync AI Pet</span>
+                  </span>
+                  <span
+                    className={cn(
+                      'px-2 py-0.5 rounded-full text-[10px] font-mono uppercase font-semibold border transition-colors',
+                      syncPetEnabled
+                        ? 'bg-violet-500/25 text-violet-200 border-violet-400/50'
+                        : 'bg-white/5 text-[#8E95A5] border-white/10'
+                    )}
+                  >
+                    {syncPetEnabled ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+
+                {/* Live Pet Size Range Slider */}
+                {onChangeCodexPetSize && (
+                  <div className="px-3 space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[#8E95A5]">Pet Size</span>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          data-testid="navbar-pet-size-value"
+                          className="font-mono text-[10px] text-[#F4F1EA]"
+                        >
+                          {codexPetSizePx}px
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="navbar-pet-size-reset"
+                          onClick={() => {
+                            hapticLight();
+                            onChangeCodexPetSize(DEFAULT_CODEX_PET_SIZE);
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[9px] font-mono text-[#8E95A5] hover:text-[#F4F1EA] cursor-pointer"
+                        >
+                          Reset
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Pet Size"
+                      data-testid="navbar-pet-size-slider"
+                      min={MIN_CODEX_PET_SIZE}
+                      max={MAX_CODEX_PET_SIZE}
+                      step={4}
+                      value={codexPetSizePx}
+                      onChange={(e) => onChangeCodexPetSize(Number(e.target.value))}
+                      className="w-full h-1.5 accent-violet-500 cursor-pointer"
+                    />
+                  </div>
+                )}
+
+                {onSelectCodexPet && (
+                  <label className="flex items-center justify-between gap-2 px-3 py-1 text-[11px] text-[#8E95A5]">
+                    <span className="truncate">Active Pet</span>
+                    <select
+                      aria-label="Active Codex Pet"
+                      data-testid="navbar-active-pet-select"
+                      value={activeCodexPetId}
+                      onChange={(e) => {
+                        hapticLight();
+                        onSelectCodexPet(e.target.value);
+                      }}
+                      className="max-w-[136px] px-2 py-1 rounded-lg bg-[#12151C] border border-white/10 text-[#F4F1EA] text-[11px] font-mono focus:outline-none focus:border-violet-400 cursor-pointer"
+                    >
+                      {codexPets.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.displayName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {/* Add Custom Pet via Codex Pets CLI */}
+                {onSelectCodexPet && (
+                  <div className="px-3 space-y-1">
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const raw = cliPetInput.trim();
+                        if (!raw || cliPetStatus.kind === 'loading') return;
+                        setCliPetStatus({ kind: 'loading', text: 'Installing...' });
+                        const res = await installCodexPetFromCli(raw);
+                        if (!res.ok || !res.pet) {
+                          setCliPetStatus({
+                            kind: 'err',
+                            text: res.error || 'Could not install pet.',
+                          });
+                          return;
+                        }
+                        if (res.pets && res.pets.length > 0) {
+                          setCodexPets(res.pets);
+                        }
+                        onSelectCodexPet(res.pet.id);
+                        setCliPetInput('');
+                        setCliPetStatus({
+                          kind: 'ok',
+                          text: `Added & Activated (${res.pet.displayName})!`,
+                        });
+                      }}
+                      className="flex items-center gap-1"
+                    >
+                      <input
+                        type="text"
+                        data-testid="navbar-pet-cli-input"
+                        value={cliPetInput}
+                        onChange={(e) => setCliPetInput(e.target.value)}
+                        placeholder="Paste CLI: npx codex-pets add <name>"
+                        className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[#12151C] border border-white/10 text-[10px] font-mono text-[#F4F1EA] placeholder-[#8E95A5]/70 focus:outline-none focus:border-violet-400"
+                      />
+                      <button
+                        type="submit"
+                        data-testid="navbar-pet-cli-add-btn"
+                        disabled={!cliPetInput.trim() || cliPetStatus.kind === 'loading'}
+                        className="px-2 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-45 text-white text-[10px] font-semibold cursor-pointer shrink-0"
+                      >
+                        Add
+                      </button>
+                    </form>
+                    {cliPetStatus.kind !== 'idle' && (
+                      <p
+                        data-testid="navbar-pet-cli-status"
+                        className={cn(
+                          'text-[10px] font-mono leading-tight',
+                          cliPetStatus.kind === 'ok'
+                            ? 'text-emerald-400'
+                            : cliPetStatus.kind === 'err'
+                              ? 'text-rose-400'
+                              : 'text-violet-300'
+                        )}
+                      >
+                        {cliPetStatus.text}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Replay App Tour Button */}
             <button

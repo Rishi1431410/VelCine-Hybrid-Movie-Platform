@@ -101,6 +101,36 @@ describe('Part 2 — Provider Compatibility & Failover Tests', () => {
     expect(watchPartyEngines).toContain('direct-hls-dash');
   });
 
+  it('resolves each configured TMDB embed for movies and the requested episode', async () => {
+    const registry = new MultiEngineRegistry();
+    const definitions = [
+      ['nxsha', 'nxsha.space', '/embed/movie/19', '/embed/tv/42/2/3'],
+      ['bingr', 'bingr.st', '/watch/movie/19', '/watch/tv/42/2/3'],
+      ['vidfast', 'player.vidfast.vc', '/movie/19', '/tv/42/2/3'],
+      ['zxcstream', 'zxcstream.cc', '/player/movie/19', '/player/tv/42/2/3'],
+      ['0vidads', '0vidads.top', '/embed/movie/19', '/embed/tv/42/2/3'],
+      ['tgvid', 'tgvidx.lovable.app', '/embed/movie/19', '/embed/tv/42/2/3'],
+      ['rive', 'www.rivestream.app', '/embed?type=movie&id=19', '/embed?type=tv&id=42&season=2&episode=3'],
+      ['rive-torrent', 'www.rivestream.app', '/embed/torrent?type=movie&id=19', '/embed/torrent?type=tv&id=42&season=2&episode=3'],
+    ];
+    for (const [id, host, movie, episode] of definitions) {
+      const provider = registry.getProvider(id)!;
+      expect(provider.metadata.enabled).toBe(['nxsha', 'tgvid'].includes(id));
+      registry.toggleProvider(id, true);
+      for (const mediaType of ['movie', 'tv'] as const) {
+        const canonicalItem = { ...sampleAnime, mediaType, externalIds: { tmdb_movie: '19', tmdb_tv: '42' } };
+        const result = await provider.resolvePlayback({ canonicalItem, season: 2, episode: 3 });
+        const url = new URL(result!.url);
+        expect(url.origin).toBe('https://' + host);
+        const path = id.startsWith('rive') ? url.pathname + url.search : url.pathname;
+        expect(path).toBe(mediaType === 'movie' ? movie : episode);
+        expect(url.searchParams.has('color')).toBe(false);
+        expect(await provider.resolvePlayback({ canonicalItem: { ...canonicalItem, externalIds: {} } })).toBeNull();
+      }
+      expect(await provider.resolvePlayback({ canonicalItem: sampleAnime })).toBeNull();
+    }
+  });
+
   it('fails over cleanly when primary provider throws or returns null', async () => {
     const registry = new MultiEngineRegistry(false);
 
@@ -174,7 +204,7 @@ describe('Part 2 & 3 — Cinema Embed URL Builder & Strict postMessage Security 
       quality: '4K',
     });
 
-    expect(movieUrl).toContain('https://embed.cinelite.xyz/movie/27205?');
+    expect(movieUrl).toContain('https://embed.cinelite.st/movie/27205?');
     expect(movieUrl).toContain('color=E11D48');
     expect(movieUrl).toContain('suggestionui=false');
     expect(movieUrl).toContain('t=125');
@@ -199,7 +229,7 @@ describe('Part 2 & 3 — Cinema Embed URL Builder & Strict postMessage Security 
       episode: 3,
       reset: true,
     });
-    expect(tvUrl).toContain('https://embed.cinelite.xyz/tv/259909/1/3?');
+    expect(tvUrl).toContain('https://embed.cinelite.st/tv/259909/1/3?');
     expect(tvUrl).toContain('reset=true');
 
     const animeUrl = adapter.buildUrl({
@@ -219,7 +249,7 @@ describe('Part 2 & 3 — Cinema Embed URL Builder & Strict postMessage Security 
       },
       episode: 170,
     });
-    expect(animeUrl).toContain('https://embed.cinelite.xyz/anime/97940/170?');
+    expect(animeUrl).toContain('https://embed.cinelite.st/anime/97940/170?');
 
     // Strict canonical ID guard: never substitute an IMDb ID or synthetic UUID into {tmdbId}
     const invalidImdbOnly = adapter.buildUrl({
@@ -249,7 +279,7 @@ describe('Part 2 & 3 — Cinema Embed URL Builder & Strict postMessage Security 
     expect(
       parseCinemaEmbedMessage(
         'https://evil.example.com',
-        'https://embed.cinelite.xyz',
+        'https://embed.cinelite.st',
         iframeWindow,
         iframeWindow,
         { type: 'CINELITE_PLAYBACK_PROGRESS', currentTime: 100, duration: 1000 }
@@ -259,8 +289,8 @@ describe('Part 2 & 3 — Cinema Embed URL Builder & Strict postMessage Security 
     // Bad source window rejected
     expect(
       parseCinemaEmbedMessage(
-        'https://embed.cinelite.xyz',
-        'https://embed.cinelite.xyz',
+        'https://embed.cinelite.st',
+        'https://embed.cinelite.st',
         otherWindow,
         iframeWindow,
         { type: 'CINELITE_PLAYBACK_PROGRESS', currentTime: 100, duration: 1000 }
@@ -270,8 +300,8 @@ describe('Part 2 & 3 — Cinema Embed URL Builder & Strict postMessage Security 
     // NaN / Negative values rejected by Zod bounds
     expect(
       parseCinemaEmbedMessage(
-        'https://embed.cinelite.xyz',
-        'https://embed.cinelite.xyz',
+        'https://embed.cinelite.st',
+        'https://embed.cinelite.st',
         iframeWindow,
         iframeWindow,
         { type: 'CINELITE_PLAYBACK_PROGRESS', currentTime: Number.NaN, duration: 1000 }
@@ -280,8 +310,8 @@ describe('Part 2 & 3 — Cinema Embed URL Builder & Strict postMessage Security 
 
     expect(
       parseCinemaEmbedMessage(
-        'https://embed.cinelite.xyz',
-        'https://embed.cinelite.xyz',
+        'https://embed.cinelite.st',
+        'https://embed.cinelite.st',
         iframeWindow,
         iframeWindow,
         { type: 'CINELITE_PLAYBACK_PROGRESS', currentTime: -5, duration: 1000 }
@@ -290,8 +320,8 @@ describe('Part 2 & 3 — Cinema Embed URL Builder & Strict postMessage Security 
 
     // Valid trusted message passes
     const valid = parseCinemaEmbedMessage(
-      'https://embed.cinelite.xyz',
-      'https://embed.cinelite.xyz',
+      'https://embed.cinelite.st',
+      'https://embed.cinelite.st',
       iframeWindow,
       iframeWindow,
       { type: 'CINELITE_PLAYBACK_PROGRESS', currentTime: 420, duration: 3600, completed: false }
@@ -319,12 +349,12 @@ describe('Part 2 & 3 — Cinema Embed URL Builder & Strict postMessage Security 
       })
     ).toThrow(/Wildcard "\*" targetOrigin is strictly forbidden/);
 
-    const sent = sendCinemaEmbedPostMessage(mockWin, 'https://embed.cinelite.xyz', {
+    const sent = sendCinemaEmbedPostMessage(mockWin, 'https://embed.cinelite.st', {
       type: 'CINELITE_SYNC_SETTINGS',
       settings: { autoplay: true },
     });
     expect(sent).toBe(true);
-    expect(calls[0].origin).toBe('https://embed.cinelite.xyz');
+    expect(calls[0].origin).toBe('https://embed.cinelite.st');
   });
 
   it('inspects Stremio manifest resources and avoids /stream requests for metadata-only addons like Cinemeta', async () => {

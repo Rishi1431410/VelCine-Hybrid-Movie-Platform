@@ -6,6 +6,7 @@
     "dev:all": "node scripts/dev-all.mjs",
     "admin:seed": "npx tsx services/moviebox-bridge/src/scripts/admin-seed.ts",
     "ota:publish": "node scripts/publish-ota.mjs",
+    "pet:sync": "node scripts/sync-codex-pets.mjs",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "test:preflight": "node scripts/check-connections.mjs",

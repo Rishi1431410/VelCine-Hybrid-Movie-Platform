@@ -1,0 +1,24 @@
+{
+  "defaultPetId": "eva-coder",
+  "updatedAt": "2026-12-02T18:27:28.901Z",
+  "pets": [
+    {
+      "id": "eva-coder",
+      "displayName": "EVA Coder",
+      "description": "A glossy white EVA-inspired software developer pet with blue coding accents.",
+      "spritesheetPath": "spritesheet.webp",
+      "spriteVersionNumber": 2,
+      "kind": "creature",
+      "baseUrl": "/codex-pets/eva-coder"
+    },
+    {
+      "id": "boba",
+      "displayName": "Boba",
+      "description": "A tiny otter sipping bubble tea while keeping you company in Codex.",
+      "spritesheetPath": "spritesheet.webp",
+      "spriteVersionNumber": 2,
+      "kind": "creature",
+      "baseUrl": "/codex-pets/boba"
+    }
+  ]
+}

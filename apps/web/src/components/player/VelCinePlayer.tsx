@@ -13,6 +13,8 @@ import {
   Minimize2,
   Volume2,
   SlidersHorizontal,
+  Sparkles,
+  Play,
 } from 'lucide-react';
 import {
   CanonicalMediaItem,
@@ -24,8 +26,22 @@ import {
 import { IVelCineLocalStore } from '@velcine/db';
 import { FeaturedMovie } from '../hero/SpotlightHero';
 import { InPlayerEpisodeDrawer, EpisodeItem } from './InPlayerEpisodeDrawer';
+import { getApiBaseUrl, isStandaloneMode } from '../../config/runtimeConfig';
 import { CatalogClient } from '../../services/catalogClient';
+import { StandaloneNativeEngine } from '../../services/standaloneNativeEngine';
 import { usePlaybackProgressReporter } from '../../hooks/usePlaybackProgressReporter';
+import { SafeImage } from '../common/SafeImage';
+import { scoreRecommendationsForTitle } from '../../utils/recommendationEngine';
+import {
+  deduplicateAudioTracks,
+  deduplicateQualityLabels,
+  formatAudioLangLabel,
+  loadSavedPlaybackPrefs,
+  normalizeLanguageCode,
+  normalizeQualityLabel,
+  resolveAudioTrackAvailability,
+  savePlaybackPrefs,
+} from '../../utils/playbackPrefs';
 import { cn } from '../../lib/utils';
 import { enableKeepAwake, disableKeepAwake, setupMediaSession } from '../../native/mediaExperience';
 import { VelCineLoader } from '../common/VelCineLoader';
@@ -46,6 +62,12 @@ const ENGINE_DISPLAY_LABELS: Record<string, string> = {
   'jellyfin-server': 'Media Server',
 };
 
+function serverStatusLabel(status: 'ready' | 'checking' | 'unavailable', provider: ProviderMetadata) {
+  if (status === 'unavailable') return 'Fallback';
+  if (status === 'checking') return 'Loading';
+  return provider.playbackMethod === 'iframe' ? 'Open player' : 'Ready';
+}
+
 export interface VelCinePlayerProps {
   movie: FeaturedMovie;
   canonicalItem?: CanonicalMediaItem;
@@ -56,13 +78,16 @@ export interface VelCinePlayerProps {
   isDeveloperMode?: boolean;
   defaultQuality?: string;
   defaultAudioLanguage?: string;
+  initialDubId?: string;
   localStore?: IVelCineLocalStore | null;
   registry?: MultiEngineRegistry;
   seriesEpisodes?: EpisodeItem[];
+  similarMovies?: FeaturedMovie[];
   onClose: () => void;
   onStartWatchParty?: (movie: FeaturedMovie) => void;
   onOpenSubtitleEditor?: (engineId: string, switchToMovieBox: () => void) => void;
   onSelectEpisode?: (season: number, episode: number) => void;
+  onSelectRecommendation?: (movie: FeaturedMovie) => void;
 }
 
 export function toCanonicalMediaItem(movie: FeaturedMovie): CanonicalMediaItem {
@@ -121,13 +146,16 @@ export function VelCinePlayer({
   isDeveloperMode = false,
   defaultQuality = 'Auto',
   defaultAudioLanguage = 'en',
+  initialDubId,
   localStore,
   registry: providedRegistry,
   seriesEpisodes,
+  similarMovies = [],
   onClose,
   onStartWatchParty,
   onOpenSubtitleEditor,
   onSelectEpisode,
+  onSelectRecommendation,
 }: VelCinePlayerProps) {
   const canonicalItem = useMemo(
     () => providedCanonical || toCanonicalMediaItem(movie),
@@ -141,19 +169,16 @@ export function VelCinePlayer({
     Array<{ provider: string; providerMediaId: string; title: string; year?: number; score: number }>
   >([]);
   const [selectedCandidateKey, setSelectedCandidateKey] = useState<string>('');
-  const [selectedDubId, setSelectedDubId] = useState<string>('');
+  const [selectedDubId, setSelectedDubId] = useState<string>(initialDubId || '');
   const [preferredAudio, setPreferredAudio] = useState<string>(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('velcine_pref_audio') || defaultAudioLanguage || 'en';
-    }
-    return defaultAudioLanguage || 'en';
+    const saved = loadSavedPlaybackPrefs();
+    return defaultAudioLanguage || saved.audio || 'en';
   });
   const [preferredQuality, setPreferredQuality] = useState<string>(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('velcine_pref_quality') || defaultQuality || 'Auto';
-    }
-    return defaultQuality || 'Auto';
+    const saved = loadSavedPlaybackPrefs();
+    return normalizeQualityLabel(defaultQuality || saved.quality || 'Auto');
   });
+  const [audioHonestNote, setAudioHonestNote] = useState<string | null>(null);
   const [availableDubsList, setAvailableDubsList] = useState<NormalizedAudioTrack[]>([]);
   const [showSourcePicker, setShowSourcePicker] = useState<boolean>(false);
   const [failoverNotice, setFailoverNotice] = useState<string | null>(null);
@@ -170,27 +195,57 @@ export function VelCinePlayer({
     autoFailedProvidersRef.current.clear();
     autoCandidateTriedRef.current.clear();
     setSelectedCandidateKey('');
-    setSelectedDubId('');
+    setSelectedDubId(initialDubId || '');
     setAvailableDubsList([]);
+    setAudioHonestNote(null);
     resumeTimeSecRef.current = 0;
-  }, [canonicalItem]);
+  }, [canonicalItem, initialDubId]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('velcine_pref_audio', preferredAudio);
-      localStorage.setItem('velcine_pref_quality', preferredQuality);
+    if (defaultAudioLanguage) {
+      setPreferredAudio(defaultAudioLanguage);
     }
+  }, [defaultAudioLanguage]);
+
+  useEffect(() => {
+    if (defaultQuality) {
+      setPreferredQuality(normalizeQualityLabel(defaultQuality));
+    }
+  }, [defaultQuality]);
+
+  useEffect(() => {
+    savePlaybackPrefs({ audio: preferredAudio, quality: preferredQuality });
   }, [preferredAudio, preferredQuality]);
 
   const registry = useMemo(() => providedRegistry || new MultiEngineRegistry(), [providedRegistry]);
   const [season, setSeason] = useState<number>(initialSeason);
   const [episode, setEpisode] = useState<number>(initialEpisode);
   const [customDirectUrl, setCustomDirectUrl] = useState<string>(streamUrl || '');
+  const standaloneActive = isStandaloneMode();
   const [compatibleProviders, setCompatibleProviders] = useState<ProviderMetadata[]>(() =>
-    registry.getCompatibleProviders(canonicalItem.mediaType, watchPartyMode).map((p) => p.metadata)
+    registry
+      .getCompatibleProviders(canonicalItem.mediaType, watchPartyMode)
+      .map((p) => p.metadata)
+      .filter((p) => {
+        if (!standaloneActive) return true;
+        if (p.id === 'moviebox-rust') return false;
+        if (p.id === 'direct-hls-dash' && !streamUrl) return false;
+        if (p.id === 'jellyfin-server' && !p.config?.originUrl) return false;
+        if (p.id === 'stremio-addon' && String(p.config?.manifestUrl || '').includes('cinemeta')) return false;
+        return true;
+      })
   );
   const [selectedProviderId, setSelectedProviderId] = useState<string>(() => {
-    const compat = registry.getCompatibleProviders(canonicalItem.mediaType, watchPartyMode);
+    const compat = registry
+      .getCompatibleProviders(canonicalItem.mediaType, watchPartyMode)
+      .filter((p) => {
+        if (!standaloneActive) return true;
+        if (p.metadata.id === 'moviebox-rust') return false;
+        if (p.metadata.id === 'direct-hls-dash' && !streamUrl) return false;
+        if (p.metadata.id === 'jellyfin-server' && !p.metadata.config?.originUrl) return false;
+        if (p.metadata.id === 'stremio-addon' && String(p.metadata.config?.manifestUrl || '').includes('cinemeta')) return false;
+        return true;
+      });
     if (streamUrl && streamUrl.startsWith('http') && !streamUrl.includes('embed.cinelite')) {
       const mb = compat.find((p) => p.metadata.id === 'moviebox-rust' || p.metadata.playbackMethod !== 'iframe');
       if (mb) return mb.metadata.id;
@@ -209,10 +264,22 @@ export function VelCinePlayer({
   const [resolutionError, setResolutionError] = useState<string | null>(null);
   const [isResolving, setIsResolving] = useState<boolean>(false);
   const [isEpisodeDrawerOpen, setIsEpisodeDrawerOpen] = useState<boolean>(false);
+  const [isUpNextDrawerOpen, setIsUpNextDrawerOpen] = useState<boolean>(false);
+  const [showEndRecommendations, setShowEndRecommendations] = useState<boolean>(false);
   const [isMobileSheetOpen, setIsMobileSheetOpen] = useState<boolean>(false);
   const [fetchedEpisodes, setFetchedEpisodes] = useState<EpisodeItem[]>(seriesEpisodes || []);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const playerStageRef = useRef<HTMLDivElement>(null);
+
+  const recommendedUpNext = useMemo(
+    () => scoreRecommendationsForTitle(movie, similarMovies, { limit: 8, allowCrossFormat: true }),
+    [movie, similarMovies]
+  );
+
+  useEffect(() => {
+    setShowEndRecommendations(false);
+    setIsUpNextDrawerOpen(false);
+  }, [movie.id, season, episode]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -292,8 +359,9 @@ export function VelCinePlayer({
 
   // Refresh ALL enabled servers configured in Admin -> Providers & Engines (sorted strictly by admin priority)
   useEffect(() => {
+    if (standaloneActive) return;
     let active = true;
-    fetch('/api/providers')
+    fetch(getApiBaseUrl('/api/providers'))
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!active || !data?.providers) return;
@@ -315,7 +383,7 @@ export function VelCinePlayer({
         }
 
         const filtered = serverProviders
-          .filter((p) => p.enabled)
+          .filter((p) => p.enabled && (!watchPartyMode || p.capabilities.supportsWatchPartySync))
           .filter((p) => p.supportedMediaTypes.includes(canonicalItem.mediaType))
           .sort((a, b) => {
             if (watchPartyMode) {
@@ -341,18 +409,30 @@ export function VelCinePlayer({
     };
   }, [registry, canonicalItem.mediaType, watchPartyMode]);
 
-  // 8-second non-blocking readiness helper prompt ("Server Issue? Switch to Next")
+  // 20-second readiness timeout: wait for multi-dub resolution before auto-failing over to next server
   useEffect(() => {
     if (!isResolving && playbackResponse && !resolutionError) {
       setShowReadinessHelper(false);
       return;
     }
     const timer = setTimeout(() => {
+      const hasUntriedServer = compatibleProviders.some(
+        (p) =>
+          p.id !== selectedProviderId &&
+          p.id !== 'direct-hls-dash' &&
+          !autoFailedProvidersRef.current.has(p.id)
+      );
+      if (hasUntriedServer && !autoFailedProvidersRef.current.has(selectedProviderId)) {
+        const label = ENGINE_DISPLAY_LABELS[selectedProviderId] || selectedProviderId;
+        handleStallFailover(`${label} timed out (>20s) — automatically switched to next server.`);
+        return;
+      }
       if (compatibleProviders.length > 1) {
         setShowReadinessHelper(true);
       }
-    }, 8000);
+    }, 20000);
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isResolving, playbackResponse, resolutionError, selectedProviderId, compatibleProviders.length]);
 
   // Resolve active engine playback with strict canonical external ID verification & smart failover
@@ -369,10 +449,29 @@ export function VelCinePlayer({
       let verifiedItem = resolvedCanonicalItem.id === canonicalItem.id ? resolvedCanonicalItem : canonicalItem;
       const needsTmdb =
         (verifiedItem.mediaType === 'movie' || verifiedItem.mediaType === 'tv') &&
-        !/^\d+$/.test(verifiedItem.externalIds.tmdb || '');
+        !/^\d+$/.test((verifiedItem.externalIds[verifiedItem.mediaType === 'movie' ? 'tmdb_movie' : 'tmdb_tv'] || verifiedItem.externalIds.tmdb || '').replace(/^tmdb_(movie_|tv_)?/, ''));
       const needsAnilist =
         verifiedItem.mediaType === 'anime' &&
         !/^\d+$/.test((verifiedItem.externalIds.anilist || '').replace('anilist_', ''));
+
+      if (standaloneActive && needsTmdb && (verifiedItem.mediaType === 'movie' || verifiedItem.mediaType === 'tv')) {
+        const directTmdb = await StandaloneNativeEngine.resolveStandaloneTmdbId(
+          verifiedItem.title,
+          verifiedItem.mediaType,
+          verifiedItem.externalIds.imdb
+        );
+        if (directTmdb) {
+          verifiedItem = {
+            ...verifiedItem,
+            externalIds: {
+              ...verifiedItem.externalIds,
+              tmdb: directTmdb,
+              ...(verifiedItem.mediaType === 'movie' ? { tmdb_movie: directTmdb } : { tmdb_tv: directTmdb }),
+            },
+          };
+          setResolvedCanonicalItem(verifiedItem);
+        }
+      }
 
       const applyUnifiedMetadata = (
         unified: NonNullable<Awaited<ReturnType<typeof CatalogClient.resolveProviders>>>
@@ -427,11 +526,11 @@ export function VelCinePlayer({
       let unified = unifiedResolveCacheRef.current.get(resolveCacheKey) || null;
 
       // Fast-path for Server 1 when numeric TMDB/AniList ID is already present; verify ID & populate server status in background
-      if (selectedProviderId === 'cinema-embed' && !needsTmdb && !needsAnilist) {
+      if (provider.metadata.playbackMethod === 'iframe' && !needsTmdb && !needsAnilist) {
         if (!unified) {
           setServerStatus((prev) => ({
             ...prev,
-            'cinema-embed': 'ready',
+            [selectedProviderId]: 'ready',
             'moviebox-rust': prev['moviebox-rust'] || 'checking',
           }));
           void CatalogClient.resolveProviders({
@@ -618,14 +717,26 @@ export function VelCinePlayer({
           if (selectedProviderId === 'moviebox-rust') {
             const dubCount = res.audioTracks.length;
             setEngineBadgeText(dubCount > 0 ? `${dubCount} Dubs • ${res.subtitles.length} Subs` : 'Stream Ready');
-          } else if (selectedProviderId === 'cinema-embed') {
-            setEngineBadgeText('HD/4K Ready');
+          } else if (res.playbackMethod === 'iframe') {
+            setEngineBadgeText(res.providerName);
           } else {
             setEngineBadgeText(`${res.qualities.length || 1} Stream(s) Ready`);
           }
         } else {
           setPlaybackResponse(null);
           setServerStatus((prev) => ({ ...prev, [selectedProviderId]: 'unavailable' }));
+          const hasUntriedFallback = compatibleProviders.some(
+            (p) =>
+              p.id !== selectedProviderId &&
+              p.id !== 'direct-hls-dash' &&
+              p.id !== 'stremio-addon' &&
+              !autoFailedProvidersRef.current.has(p.id)
+          );
+          if (hasUntriedFallback && !autoFailedProvidersRef.current.has(selectedProviderId)) {
+            const label = ENGINE_DISPLAY_LABELS[selectedProviderId] || selectedProviderId;
+            handleStallFailover(`${label} unavailable — automatically switched to next healthy server.`);
+            return;
+          }
           if (selectedProviderId === 'stremio-addon') {
             setEngineBadgeText('Addon Unconfigured');
             setResolutionError(
@@ -646,6 +757,18 @@ export function VelCinePlayer({
         if (!active) return;
         setPlaybackResponse(null);
         setServerStatus((prev) => ({ ...prev, [selectedProviderId]: 'unavailable' }));
+        const hasUntriedFallback = compatibleProviders.some(
+          (p) =>
+            p.id !== selectedProviderId &&
+            p.id !== 'direct-hls-dash' &&
+            p.id !== 'stremio-addon' &&
+            !autoFailedProvidersRef.current.has(p.id)
+        );
+        if (hasUntriedFallback && !autoFailedProvidersRef.current.has(selectedProviderId)) {
+          const label = ENGINE_DISPLAY_LABELS[selectedProviderId] || selectedProviderId;
+          handleStallFailover(`${label} failed — automatically switched to next server.`);
+          return;
+        }
         setEngineBadgeText('Engine Error');
         setResolutionError(err instanceof Error ? err.message : 'Upstream resolution error');
       })
@@ -668,14 +791,15 @@ export function VelCinePlayer({
     onSelectEpisode?.(nextSeason, nextEp);
   };
 
-  const triggerFailover = (preferCycle = false) => {
+  const triggerFailover = (preferCycle = false, skipFailed = false) => {
     const others = compatibleProviders.filter((p) => p.id !== selectedProviderId);
     if (others.length === 0) return;
 
     if (preferCycle) {
       const idx = compatibleProviders.findIndex((p) => p.id === selectedProviderId);
-      const rotated = [...compatibleProviders.slice(idx + 1), ...compatibleProviders.slice(0, idx)];
-      const nextReady = rotated.find((p) => serverAvailability[p.id] === true && p.id !== 'direct-hls-dash');
+      const rotated = [...compatibleProviders.slice(idx + 1), ...compatibleProviders.slice(0, idx)]
+        .filter((p) => !skipFailed || !autoFailedProvidersRef.current.has(p.id));
+      const nextReady = rotated.find((p) => p.playbackMethod === 'iframe' || (serverAvailability[p.id] === true && p.id !== 'direct-hls-dash'));
       // If user clicked Switch Server on Server 1, cycle cleanly between Server 1 <-> Server 2 / next server
       if (nextReady) {
         setSelectedProviderId(nextReady.id);
@@ -703,49 +827,148 @@ export function VelCinePlayer({
   const handleStallFailover = (reason: string) => {
     if (autoFailedProvidersRef.current.has(selectedProviderId)) return;
     autoFailedProvidersRef.current.add(selectedProviderId);
+    setServerStatus((prev) => ({ ...prev, [selectedProviderId]: 'unavailable' }));
+    if (typeof fetch === 'function') {
+      void fetch(`/api/providers/${encodeURIComponent(selectedProviderId)}/report-health`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ok: false, error: reason }),
+      }).catch(() => {});
+    }
     setFailoverNotice(reason);
     setTimeout(() => setFailoverNotice(null), 4500);
-    triggerFailover(true);
+    triggerFailover(true, true);
   };
 
   const switchToMovieBox = () => setSelectedProviderId('moviebox-rust');
 
-  // Only list verified playable audio options (or "Use Player Menu" when on Server 1 without confirmed dubs)
+  // List verified playable audio options (deduplicated) + explicit non-faked preference status
+  const externalEmbed = selectedProviderId !== 'cinema-embed' &&
+    registry.getProvider(selectedProviderId)?.metadata.playbackMethod === 'iframe';
   const verifiedAudioOptions = useMemo(() => {
-    const merged: NormalizedAudioTrack[] = [];
-    const seenLang = new Set<string>();
+    if (externalEmbed) return [{ id: 'embed-menu', language: 'embed-menu', label: 'Use Player Menu', isDefault: true }];
     const sources = [
       ...availableDubsList,
       ...(selectedProviderId !== 'cinema-embed' && playbackResponse?.audioTracks
         ? playbackResponse.audioTracks
         : []),
     ];
-    for (const tr of sources) {
-      const langKey = (tr.language || tr.label || '').toLowerCase();
-      if (!langKey || seenLang.has(langKey)) continue;
-      seenLang.add(langKey);
-      merged.push(tr);
-    }
+    const merged = deduplicateAudioTracks(sources);
     if (selectedProviderId === 'cinema-embed') {
       return [
         { id: 'embed-menu', language: 'embed-menu', label: 'Use Player Menu', isDefault: true },
         ...merged,
       ];
     }
-    return merged.length > 0
-      ? merged
-      : [{ id: 'original', language: 'original', label: 'Original Audio', isDefault: true }];
-  }, [availableDubsList, playbackResponse?.audioTracks, selectedProviderId]);
+    const baseTracks =
+      merged.length > 0
+        ? merged
+        : [{ id: 'original', language: 'original', label: 'Original Audio', isDefault: true }];
+    // Ensure a non-English/user-requested preference (e.g. Hindi chosen on Detail Page) remains selectable
+    // while honestAvailability explicitly indicates whether the source actually carries that dub.
+    const prefNorm = normalizeLanguageCode(preferredAudio);
+    if (
+      prefNorm !== 'original' &&
+      prefNorm !== 'embed-menu' &&
+      !baseTracks.some((t) => normalizeLanguageCode(t.language || t.label) === prefNorm)
+    ) {
+      return [
+        ...baseTracks,
+        {
+          id: `req_${prefNorm}`,
+          language: prefNorm,
+          label: `${formatAudioLangLabel(prefNorm)} (N/A · Original Active)`,
+          isDefault: false,
+        },
+      ];
+    }
+    return baseTracks;
+  }, [availableDubsList, playbackResponse?.audioTracks, selectedProviderId, preferredAudio, externalEmbed]);
+
+  const audioAvailability = useMemo(() => {
+    const sourceTracks = deduplicateAudioTracks([
+      ...availableDubsList,
+      ...(playbackResponse?.audioTracks || []),
+    ]);
+    return resolveAudioTrackAvailability(sourceTracks, preferredAudio);
+  }, [availableDubsList, playbackResponse?.audioTracks, preferredAudio]);
+
+  useEffect(() => {
+    if (selectedProviderId === 'cinema-embed' || externalEmbed) {
+      setAudioHonestNote(null);
+      return;
+    }
+    if (audioAvailability.missingRequestedDub && !isResolving) {
+      setAudioHonestNote(
+        `${audioAvailability.requestedLabel} audio unavailable on this source — playing ${
+          audioAvailability.activeTrack?.label || 'Original / English'
+        }`
+      );
+    } else {
+      setAudioHonestNote(null);
+    }
+  }, [audioAvailability, selectedProviderId, isResolving, externalEmbed]);
 
   const activeAudioSelectValue = useMemo(() => {
-    if (selectedProviderId === 'cinema-embed') {
+    if (selectedProviderId === 'cinema-embed' || externalEmbed) {
       return 'embed-menu';
     }
-    if (verifiedAudioOptions.some((o) => o.language === preferredAudio)) {
-      return preferredAudio;
-    }
+    const prefNorm = normalizeLanguageCode(preferredAudio);
+    const exactMatch = verifiedAudioOptions.find(
+      (o) => normalizeLanguageCode(o.language || o.label) === prefNorm || o.language === preferredAudio
+    );
+    if (exactMatch) return exactMatch.language;
     return verifiedAudioOptions[0]?.language || 'original';
-  }, [selectedProviderId, verifiedAudioOptions, preferredAudio]);
+  }, [selectedProviderId, verifiedAudioOptions, preferredAudio, externalEmbed]);
+
+  const deduplicatedQualities = useMemo(
+    () =>
+      deduplicateQualityLabels([
+        'Auto',
+        ...(playbackResponse?.qualities || []).map((q) => q.quality),
+        '4K UHD',
+        '1080p',
+        '720p',
+        '480p',
+        '360p',
+      ]),
+    [playbackResponse?.qualities]
+  );
+
+  const handleAudioSelectionChange = (val: string) => {
+    if (val === 'embed-menu') return;
+    setPreferredAudio(val);
+    const normVal = normalizeLanguageCode(val);
+    const allKnownTracks = deduplicateAudioTracks([
+      ...availableDubsList,
+      ...(playbackResponse?.audioTracks || []),
+    ]);
+    const matchedDub = allKnownTracks.find(
+      (d) => d.id === val || normalizeLanguageCode(d.language || d.label) === normVal
+    );
+    if (matchedDub) {
+      setSelectedDubId(matchedDub.id);
+      setAudioHonestNote(null);
+      if (selectedProviderId === 'cinema-embed') {
+        setSelectedProviderId('moviebox-rust');
+        setFailoverNotice(`Switched to Multi-Audio Server for ${matchedDub.label}`);
+        setTimeout(() => setFailoverNotice(null), 4500);
+      }
+    } else {
+      if (selectedProviderId === 'cinema-embed' && serverStatus['moviebox-rust'] !== 'unavailable') {
+        setSelectedProviderId('moviebox-rust');
+        setFailoverNotice(
+          `Switched to Multi-Audio Server to check ${formatAudioLangLabel(val)} track`
+        );
+        setTimeout(() => setFailoverNotice(null), 4500);
+      } else {
+        setAudioHonestNote(
+          `${formatAudioLangLabel(val)} audio unavailable on this source — playing Original / English`
+        );
+      }
+    }
+    savePlaybackPrefs({ audio: val, quality: preferredQuality });
+  };
 
   return (
     <div
@@ -784,7 +1007,8 @@ export function VelCinePlayer({
                 {canonicalItem.title}
               </h2>
             )}
-            {isEpisodic && (
+
+          {isEpisodic && (
               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-[#F4F1EA] shrink-0">
                 {isAnime ? `Ep ${episode}` : `S${season}:E${episode}`}
               </span>
@@ -817,7 +1041,7 @@ export function VelCinePlayer({
                     ? 'S2'
                     : selectedProviderId === 'stremio-addon' || selectedProviderId.startsWith('stremio_')
                       ? 'S3'
-                      : 'Srv'}
+                      : registry.getProvider(selectedProviderId)?.metadata.name || 'Server'}
               </span>
               <ChevronDown size={12} className="text-[#8E95A5]" />
             </button>
@@ -846,12 +1070,16 @@ export function VelCinePlayer({
           </div>
         </div>
 
-        {/* DESKTOP BAR (>= 1024px — Unchanged Layout & TestIDs) */}
-        <div className="hidden lg:flex w-full h-14 items-center justify-between gap-2">
-        <div className="flex items-center gap-2 shrink-0 min-w-0">
+        {/* DESKTOP BAR (>= 1024px — Zero Overflow, Clean Hierarchy) */}
+        <div
+          data-testid="desktop-player-topbar"
+          className="hidden lg:flex w-full h-14 items-center justify-between gap-2 overflow-hidden"
+        >
+        <div className="flex items-center gap-2 min-w-0 shrink">
           {!watchPartyMode && (
             <button
               type="button"
+              data-testid="desktop-player-close-btn"
               onClick={onClose}
               aria-label="Close Player"
               className="p-1.5 rounded-full hover:bg-white/10 text-[#F4F1EA] transition-colors cursor-pointer shrink-0"
@@ -862,11 +1090,12 @@ export function VelCinePlayer({
           <div className="min-w-0">
             <h2 className="font-editorial text-sm sm:text-base font-bold text-[#F4F1EA] flex items-center gap-1.5 whitespace-nowrap">
               {!watchPartyMode && (
-                <span className="truncate max-w-[110px] sm:max-w-[155px] xl:max-w-[200px]">{canonicalItem.title}</span>
+                <span className="truncate max-w-[105px] xl:max-w-[155px] 2xl:max-w-[200px]">{canonicalItem.title}</span>
               )}
               <span className="hidden 2xl:inline text-[10px] font-mono-numbers px-1.5 py-0.5 rounded bg-[#E11D48]/30 text-[#E11D48] border border-[#E11D48]/40">
                 {canonicalItem.maxQuality}
               </span>
+
               {isEpisodic && (
                 <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-[#F4F1EA]">
                   {isAnime ? `Ep ${episode}` : `S${season}:E${episode}`}
@@ -882,9 +1111,9 @@ export function VelCinePlayer({
         </div>
 
         {/* White-Label Multi-Server Switcher Pills + Per-Server Status Dots + Audio/Quality + Switch Server */}
-        <div className="flex items-center gap-1.5 shrink-0 overflow-x-auto no-scrollbar max-w-[calc(100vw-60px)] sm:max-w-none">
-          <div className="flex items-center gap-1 p-0.5 rounded-full bg-black/60 border border-white/10 text-[11px] font-mono">
-            <Server size={11} className="hidden xl:inline ml-1.5 text-[#E11D48]" />
+        <div className="flex items-center gap-1.5 min-w-0 shrink overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1 p-0.5 rounded-full bg-black/60 border border-white/10 text-[11px] font-mono shrink-0">
+            <Server size={11} className="hidden 2xl:inline ml-1.5 text-[#E11D48]" />
             {compatibleProviders
               .filter((p) => {
                 if (p.id === 'direct-hls-dash') return Boolean(isDeveloperMode || customDirectUrl || streamUrl);
@@ -897,7 +1126,7 @@ export function VelCinePlayer({
                 const st =
                   serverStatus[provider.id] ||
                   (provider.id === 'cinema-embed' || provider.playbackMethod === 'iframe' ? 'ready' : 'checking');
-                const statusWord = st === 'ready' ? 'Ready' : st === 'unavailable' ? 'Fallback' : 'Loading';
+                const statusWord = serverStatusLabel(st, provider);
                 const dotClass =
                   st === 'ready'
                     ? 'bg-emerald-400'
@@ -922,7 +1151,15 @@ export function VelCinePlayer({
                       aria-hidden="true"
                       className={cn('w-1.5 h-1.5 rounded-full shrink-0', dotClass)}
                     />
-                    <span>{ENGINE_DISPLAY_LABELS[provider.id] || provider.name}</span>
+                    <span>
+                      {provider.id === 'moviebox-rust' ? (
+                        <>
+                          Server 2<span className="hidden 2xl:inline"> (Multi-Audio)</span>
+                        </>
+                      ) : (
+                        ENGINE_DISPLAY_LABELS[provider.id] || provider.name
+                      )}
+                    </span>
                   </button>
                 );
               })}
@@ -933,47 +1170,21 @@ export function VelCinePlayer({
             data-testid="switch-server-btn"
             onClick={() => triggerFailover(true)}
             title="Switch Server / Report Wrong Video"
-            className="flex items-center gap-1 px-2 py-1 rounded-full bg-white/10 hover:bg-[#E11D48] text-[#F4F1EA] border border-white/10 text-[11px] font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1 px-2 py-1 rounded-full bg-white/10 hover:bg-[#E11D48] text-[#F4F1EA] border border-white/10 text-[11px] font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <RefreshCw size={11} />
-            <span className="hidden xl:inline">Switch Server</span>
+            <span className="hidden 2xl:inline">Switch Server</span>
           </button>
 
           {/* Compact In-Player Audio Language & Quality Selectors */}
-          <div className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/60 border border-white/10 text-[11px] font-mono max-w-[155px]">
+          <div className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/60 border border-white/10 text-[11px] font-mono max-w-[125px] shrink-0">
             <Volume2 size={11} className="text-[#E11D48] shrink-0" />
             <select
               aria-label="Audio Language"
               data-testid="player-audio-select"
               value={activeAudioSelectValue}
-              onChange={(e) => {
-                const val = e.target.value;
-                if (val === 'embed-menu') return;
-                setPreferredAudio(val);
-                const matchedDub = availableDubsList.find(
-                  (d) => d.language === val || d.id === val
-                );
-                if (matchedDub) {
-                  setSelectedDubId(matchedDub.id);
-                  if (selectedProviderId === 'cinema-embed') {
-                    setSelectedProviderId('moviebox-rust');
-                    setFailoverNotice(`Switched to Multi-Audio Server for ${matchedDub.label}`);
-                    setTimeout(() => setFailoverNotice(null), 4500);
-                  }
-                }
-                if (typeof window !== 'undefined') {
-                  try {
-                    const prevPrefs = JSON.parse(localStorage.getItem('velcine_user_preferences') || '{}');
-                    localStorage.setItem(
-                      'velcine_user_preferences',
-                      JSON.stringify({ ...prevPrefs, preferredAudioLanguage: val, preferredQuality })
-                    );
-                  } catch {
-                    // Non-fatal
-                  }
-                }
-              }}
-              className="bg-transparent text-[#F4F1EA] text-[11px] font-mono focus:outline-none cursor-pointer pr-1 truncate max-w-[120px]"
+              onChange={(e) => handleAudioSelectionChange(e.target.value)}
+              className="bg-transparent text-[#F4F1EA] text-[11px] font-mono focus:outline-none cursor-pointer pr-1 truncate max-w-[96px]"
             >
               {verifiedAudioOptions.map((track) => (
                 <option key={track.id} value={track.language} className="bg-[#0D0F14] text-[#F4F1EA]">
@@ -983,40 +1194,21 @@ export function VelCinePlayer({
             </select>
           </div>
 
-          <div className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/60 border border-white/10 text-[11px] font-mono">
+          <div className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/60 border border-white/10 text-[11px] font-mono shrink-0">
             <SlidersHorizontal size={11} className="text-[#F59E0B] shrink-0" />
             <select
               aria-label="Video Quality"
               data-testid="player-quality-select"
-              value={preferredQuality}
+              disabled={externalEmbed}
+              value={externalEmbed ? 'Player menu' : preferredQuality}
               onChange={(e) => {
-                const nextQ = e.target.value;
+                const nextQ = normalizeQualityLabel(e.target.value);
                 setPreferredQuality(nextQ);
-                if (typeof window !== 'undefined') {
-                  try {
-                    const prevPrefs = JSON.parse(localStorage.getItem('velcine_user_preferences') || '{}');
-                    localStorage.setItem(
-                      'velcine_user_preferences',
-                      JSON.stringify({ ...prevPrefs, preferredAudioLanguage: preferredAudio, preferredQuality: nextQ })
-                    );
-                  } catch {
-                    // Non-fatal
-                  }
-                }
+                savePlaybackPrefs({ audio: preferredAudio, quality: nextQ });
               }}
               className="bg-transparent text-[#F4F1EA] text-[11px] font-mono focus:outline-none cursor-pointer pr-1"
             >
-              {Array.from(
-                new Set([
-                  'Auto',
-                  ...(playbackResponse?.qualities || []).map((q) => q.quality),
-                  '4K',
-                  '1080p',
-                  '720p',
-                  '480p',
-                  '360p',
-                ])
-              ).map((q) => (
+              {(externalEmbed ? ['Player menu'] : deduplicatedQualities).map((q) => (
                 <option key={q} value={q} className="bg-[#0D0F14] text-[#F4F1EA]">
                   {q}
                 </option>
@@ -1033,17 +1225,6 @@ export function VelCinePlayer({
               <span>Sources ({alternateCandidates.length})</span>
             </button>
           )}
-
-          <span
-            className={cn(
-              'hidden 2xl:inline-block px-2 py-0.5 rounded-full text-[10px] font-mono border whitespace-nowrap',
-              resolutionError
-                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-            )}
-          >
-            {engineBadgeText}
-          </span>
         </div>
 
         {/* Right Controls: Subtitles, Episodes, Party, Native Fullscreen */}
@@ -1061,6 +1242,22 @@ export function VelCinePlayer({
             </button>
           )}
 
+          {recommendedUpNext.length > 0 && onSelectRecommendation && (
+            <button
+              type="button"
+              data-testid="player-up-next-btn"
+              onClick={() => setIsUpNextDrawerOpen((prev) => !prev)}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[#F4F1EA] transition-colors cursor-pointer',
+                isUpNextDrawerOpen ? 'bg-[#F59E0B] text-[#08090C] font-semibold' : 'bg-white/10 hover:bg-white/20'
+              )}
+              title="Up Next & Similar Titles"
+            >
+              <Sparkles size={13} className={isUpNextDrawerOpen ? 'text-[#08090C]' : 'text-[#F59E0B]'} />
+              <span className="hidden 2xl:inline">Up Next</span>
+            </button>
+          )}
+
           {isEpisodic && (
             <button
               type="button"
@@ -1070,7 +1267,7 @@ export function VelCinePlayer({
               title="Episodes"
             >
               <ListVideo size={13} />
-              <span className="hidden xl:inline">Episodes</span>
+              <span className="hidden 2xl:inline">Episodes</span>
             </button>
           )}
 
@@ -1107,6 +1304,22 @@ export function VelCinePlayer({
           data-testid="player-stage"
           className="w-full h-full max-w-6xl max-h-[calc(100dvh-76px)] flex flex-col gap-2"
         >
+          {audioHonestNote && (
+            <div
+              data-testid="player-audio-availability-note"
+              className="px-3 py-1 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200 text-[11px] font-mono flex items-center justify-between gap-2 shrink-0"
+            >
+              <span>{audioHonestNote}</span>
+              <button
+                type="button"
+                onClick={() => setAudioHonestNote(null)}
+                className="text-amber-300 hover:text-white cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {failoverNotice && (
             <div
               data-testid="player-failover-toast"
@@ -1238,10 +1451,20 @@ export function VelCinePlayer({
           ) : (
             <div className="flex-1 min-h-0 flex flex-col">
               <Suspense fallback={<VelCineLoader mode="video" title={canonicalItem.title} />}>
-                {playbackResponse.playbackMethod === 'iframe' ? (
+                {playbackResponse.playbackMethod === 'iframe' && playbackResponse.providerId !== 'cinema-embed' ? (
+                  <iframe
+                    key={playbackResponse.url}
+                    src={playbackResponse.url}
+                    title={playbackResponse.providerName + ' — ' + resolvedCanonicalItem.title}
+                    sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
+                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture; presentation"
+                    allowFullScreen
+                    className="w-full h-full flex-1 min-h-[280px] border-0 bg-black"
+                  />
+                ) : playbackResponse.playbackMethod === 'iframe' ? (
                   <LazyCinemaEmbedPlayer
                     canonicalItem={resolvedCanonicalItem}
-                    providerConfig={registry.getProvider(selectedProviderId)?.metadata.config}
+                    providerConfig={registry.getProvider(playbackResponse.providerId)?.metadata.config}
                     season={season}
                     episode={episode}
                     startSec={resumeTimeSecRef.current || undefined}
@@ -1265,6 +1488,9 @@ export function VelCinePlayer({
                     onProgress={(prog) => {
                       if (prog.currentTime > 0) {
                         resumeTimeSecRef.current = prog.currentTime;
+                      }
+                      if (prog.completed && recommendedUpNext.length > 0 && onSelectRecommendation) {
+                        setShowEndRecommendations(true);
                       }
                       reportProgress({
                         userId: 'usr_cinema_member_1',
@@ -1311,6 +1537,9 @@ export function VelCinePlayer({
                       if (prog.currentTime > 0) {
                         resumeTimeSecRef.current = prog.currentTime;
                       }
+                      if (prog.completed && recommendedUpNext.length > 0 && onSelectRecommendation) {
+                        setShowEndRecommendations(true);
+                      }
                       reportProgress({
                         userId: 'usr_cinema_member_1',
                         mediaItemId: resolvedCanonicalItem.id,
@@ -1322,10 +1551,124 @@ export function VelCinePlayer({
                         audioLang: prog.audioLang,
                         subtitleLang: prog.subtitleLang,
                       });
+                      if (prog.completed && recommendedUpNext.length > 0 && onSelectRecommendation) {
+                        setShowEndRecommendations(true);
+                      }
                     }}
                   />
                 )}
               </Suspense>
+            </div>
+          )}
+
+          {/* End-of-Playback Up Next Overlay */}
+          {showEndRecommendations && recommendedUpNext.length > 0 && onSelectRecommendation && (
+            <div
+              data-testid="player-ended-up-next"
+              className="absolute inset-0 z-30 bg-[#08090C]/92 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fade-in"
+            >
+              <div className="w-full max-w-2xl rounded-3xl bg-[#12151C] border border-white/15 p-6 space-y-4 shadow-2xl">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] font-mono uppercase tracking-widest text-[#F59E0B]">
+                      Up Next · Taste-Matched
+                    </span>
+                    <h4 className="font-editorial text-xl font-bold text-[#F4F1EA]">
+                      Continue Watching Similar Titles
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowEndRecommendations(false)}
+                    className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-[#F4F1EA] cursor-pointer"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {recommendedUpNext.slice(0, 3).map(({ movie: rec, fitReason }) => (
+                    <button
+                      key={rec.id}
+                      type="button"
+                      onClick={() => onSelectRecommendation(rec)}
+                      className="text-left rounded-2xl bg-[#08090C] border border-white/10 hover:border-[#E11D48] overflow-hidden cursor-pointer transition-all group"
+                    >
+                      <div className="aspect-video w-full overflow-hidden relative">
+                        <SafeImage
+                          src={rec.backdropUrl || rec.posterUrl}
+                          fallbackTitle={rec.title}
+                          alt={rec.title}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end p-2.5">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E11D48] text-white text-[10px] font-bold">
+                            <Play size={10} fill="currentColor" /> Play
+                          </span>
+                        </div>
+                      </div>
+                      <div className="p-2.5 space-y-0.5">
+                        <p className="text-xs font-semibold text-[#F4F1EA] truncate">{rec.title}</p>
+                        <p className="text-[10px] text-[#8E95A5] truncate">{fitReason}</p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Slide-Over Up Next & Similar Titles Drawer */}
+          {isUpNextDrawerOpen && recommendedUpNext.length > 0 && onSelectRecommendation && (
+            <div
+              data-testid="player-up-next-drawer"
+              className="absolute top-2 right-2 bottom-2 z-30 w-80 max-w-[calc(100vw-16px)] rounded-2xl bg-[#0D0F14]/95 backdrop-blur-xl border border-white/15 shadow-2xl flex flex-col overflow-hidden"
+            >
+              <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+                <div>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-[#F59E0B]">
+                    Taste &amp; Mood Matched
+                  </span>
+                  <h4 className="font-editorial text-sm font-bold text-[#F4F1EA]">Up Next &amp; Similar</h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsUpNextDrawerOpen(false)}
+                  className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[#F4F1EA] cursor-pointer"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+                {recommendedUpNext.map(({ movie: rec, fitReason }) => (
+                  <button
+                    key={rec.id}
+                    type="button"
+                    onClick={() => {
+                      setIsUpNextDrawerOpen(false);
+                      onSelectRecommendation(rec);
+                    }}
+                    className="w-full flex items-center gap-3 p-2 rounded-xl bg-white/[0.03] hover:bg-white/10 border border-white/5 hover:border-[#E11D48]/50 text-left transition-all cursor-pointer group"
+                  >
+                    <div className="w-12 aspect-[2/3] rounded-lg overflow-hidden shrink-0 bg-white/5">
+                      <SafeImage
+                        src={rec.posterUrl || rec.backdropUrl}
+                        fallbackTitle={rec.title}
+                        alt={rec.title}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="text-xs font-semibold text-[#F4F1EA] group-hover:text-[#F59E0B] truncate">
+                        {rec.title}
+                      </p>
+                      <p className="text-[10px] font-mono text-[#8E95A5]">
+                        {rec.releaseYear} · {rec.matchScore}% Match
+                      </p>
+                      <p className="text-[10px] text-[#8E95A5] truncate">{fitReason}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -1390,7 +1733,7 @@ export function VelCinePlayer({
                       const st =
                         serverStatus[provider.id] ||
                         (provider.id === 'cinema-embed' || provider.playbackMethod === 'iframe' ? 'ready' : 'checking');
-                      const statusLabel = st === 'ready' ? 'Ready' : st === 'unavailable' ? 'Fallback' : 'Loading';
+                      const statusLabel = serverStatusLabel(st, provider);
                       const isSel = selectedProviderId === provider.id;
                       return (
                         <button
@@ -1418,7 +1761,15 @@ export function VelCinePlayer({
                                     : 'bg-amber-400 animate-pulse'
                               )}
                             />
-                            <span>{ENGINE_DISPLAY_LABELS[provider.id] || provider.name}</span>
+                            <span>
+                      {provider.id === 'moviebox-rust' ? (
+                        <>
+                          Server 2<span className="hidden 2xl:inline"> (Multi-Audio)</span>
+                        </>
+                      ) : (
+                        ENGINE_DISPLAY_LABELS[provider.id] || provider.name
+                      )}
+                    </span>
                           </span>
                           <span className="text-[10px] font-mono uppercase">{statusLabel}</span>
                         </button>
@@ -1433,16 +1784,7 @@ export function VelCinePlayer({
                   <span className="font-mono text-[#8E95A5]">Audio Track</span>
                   <select
                     value={activeAudioSelectValue}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === 'embed-menu') return;
-                      setPreferredAudio(val);
-                      const matchedDub = availableDubsList.find((d) => d.language === val || d.id === val);
-                      if (matchedDub) {
-                        setSelectedDubId(matchedDub.id);
-                        if (selectedProviderId === 'cinema-embed') setSelectedProviderId('moviebox-rust');
-                      }
-                    }}
+                    onChange={(e) => handleAudioSelectionChange(e.target.value)}
                     className="min-h-[44px] w-full px-3 rounded-xl bg-[#12151C] border border-white/10 text-[#F4F1EA] text-xs"
                   >
                     {verifiedAudioOptions.map((track) => (
@@ -1456,11 +1798,16 @@ export function VelCinePlayer({
                 <label className="space-y-1.5 text-xs">
                   <span className="font-mono text-[#8E95A5]">Video Quality</span>
                   <select
-                    value={preferredQuality}
-                    onChange={(e) => setPreferredQuality(e.target.value)}
+                    disabled={externalEmbed}
+                    value={externalEmbed ? 'Player menu' : preferredQuality}
+                    onChange={(e) => {
+                      const nextQ = normalizeQualityLabel(e.target.value);
+                      setPreferredQuality(nextQ);
+                      savePlaybackPrefs({ audio: preferredAudio, quality: nextQ });
+                    }}
                     className="min-h-[44px] w-full px-3 rounded-xl bg-[#12151C] border border-white/10 text-[#F4F1EA] text-xs"
                   >
-                    {['Auto', '4K', '1080p', '720p', '480p'].map((q) => (
+                    {(externalEmbed ? ['Player menu'] : deduplicatedQualities).map((q) => (
                       <option key={`mob-q-${q}`} value={q}>
                         {q}
                       </option>
@@ -1485,7 +1832,23 @@ export function VelCinePlayer({
                   </button>
                 )}
 
-                {isEpisodic && (
+                {recommendedUpNext.length > 0 && onSelectRecommendation && (
+            <button
+              type="button"
+              data-testid="player-up-next-btn"
+              onClick={() => setIsUpNextDrawerOpen((prev) => !prev)}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[#F4F1EA] transition-colors cursor-pointer',
+                isUpNextDrawerOpen ? 'bg-[#F59E0B] text-[#08090C] font-semibold' : 'bg-white/10 hover:bg-white/20'
+              )}
+              title="Up Next & Similar Titles"
+            >
+              <Sparkles size={13} className={isUpNextDrawerOpen ? 'text-[#08090C]' : 'text-[#F59E0B]'} />
+              <span className="hidden xl:inline">Up Next</span>
+            </button>
+          )}
+
+          {isEpisodic && (
                   <button
                     type="button"
                     onClick={() => {
